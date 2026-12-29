@@ -497,3 +497,124 @@ describe('usePos workspace operations', () => {
     );
   });
 });
+
+describe('online order inbox', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('seeds pending inbox entries', async () => {
+    const { result } = await setup();
+    expect(
+      result.current.data.onlineInbox?.some(
+        (entry) => entry.status === 'pending'
+      )
+    ).toBe(true);
+  });
+
+  it('imports valid payloads and rejects invalid json', async () => {
+    const { result } = await setup();
+    let id = '';
+    await act(async () => {
+      id = result.current.importOnlineOrder(
+        JSON.stringify({
+          channel: 'delivery',
+          source: 'ShopeeFood',
+          customerName: 'Test',
+          lines: [{ sku: 'CF-001', quantity: 1 }],
+        })
+      );
+    });
+    await waitFor(() => {
+      expect(
+        result.current.data.onlineInbox?.some((entry) => entry.id === id)
+      ).toBe(true);
+    });
+    expect(() => result.current.importOnlineOrder('{broken')).toThrow(
+      'Invalid JSON'
+    );
+  });
+
+  it('accepts a pending order into an open order with lines', async () => {
+    const { result } = await setup();
+    const inbox = result.current.data.onlineInbox?.find(
+      (entry) => entry.status === 'pending' && entry.id === 'inbox-web-1'
+    );
+    expect(inbox).toBeTruthy();
+    let orderId = '';
+    await act(async () => {
+      orderId = result.current.acceptOnlineOrder(inbox!.id);
+    });
+    await waitFor(() => {
+      const order = result.current.data.orders.find(
+        (candidate) => candidate.id === orderId
+      );
+      expect(order?.channel).toBe('webOrder');
+      expect(order?.lines.length).toBe(2);
+      expect(order?.source).toContain('Website');
+    });
+    expect(
+      result.current.data.onlineInbox?.find((entry) => entry.id === inbox!.id)
+        ?.status
+    ).toBe('accepted');
+    expect(() => result.current.acceptOnlineOrder(inbox!.id)).toThrow(
+      'pending'
+    );
+  });
+
+  it('rejects unknown skus on accept and supports rejecting entries', async () => {
+    const { result } = await setup();
+    let badId = '';
+    await act(async () => {
+      badId = result.current.importOnlineOrder(
+        JSON.stringify({
+          channel: 'foodHub',
+          source: 'GrabFood',
+          lines: [{ sku: 'NOPE', quantity: 1 }],
+        })
+      );
+    });
+    await waitFor(() => {
+      expect(
+        result.current.data.onlineInbox?.some((entry) => entry.id === badId)
+      ).toBe(true);
+    });
+    expect(() => result.current.acceptOnlineOrder(badId)).toThrow('NOPE');
+    await act(async () => {
+      result.current.rejectOnlineOrder(badId);
+    });
+    await waitFor(() => {
+      expect(
+        result.current.data.onlineInbox?.find((entry) => entry.id === badId)
+          ?.status
+      ).toBe('rejected');
+    });
+  });
+});
+
+describe('menu availability editing', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('stores availability windows and validates format', async () => {
+    const { result } = await setup();
+    const item = result.current.data.menuItems[0];
+    await act(async () => {
+      result.current.updateMenuItem(item.id, {
+        availableFrom: '06:00',
+        availableTo: '11:00',
+      });
+    });
+    await waitFor(() => {
+      const updated = result.current.data.menuItems.find(
+        (candidate) => candidate.id === item.id
+      );
+      expect(updated?.availableFrom).toBe('06:00');
+      expect(updated?.availableTo).toBe('11:00');
+    });
+    expect(() =>
+      result.current.updateMenuItem(item.id, { availableFrom: '25:99' })
+    ).toThrow('HH:mm');
+  });
+});

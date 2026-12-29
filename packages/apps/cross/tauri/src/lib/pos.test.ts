@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyIngredientUsage,
+  isItemAvailableAt,
+  parseOnlineOrderPayload,
   buildAccountingExport,
   calculateLineAmount,
   calculateOrderTotals,
@@ -248,5 +250,138 @@ describe('buildAccountingExport', () => {
     expect(
       report.invoices.every((invoice) => invoice.number !== 'POS-1025')
     ).toBe(true);
+  });
+});
+
+describe('isItemAvailableAt', () => {
+  const base = createSeedWorkspace().menuItems[0];
+
+  it('returns false for inactive items and true without a window', () => {
+    const at = new Date('2026-12-29T10:00:00');
+    expect(isItemAvailableAt({ ...base, active: false }, at)).toBe(false);
+    expect(isItemAvailableAt(base, at)).toBe(true);
+  });
+
+  it('honors same-day windows', () => {
+    const item = { ...base, availableFrom: '06:00', availableTo: '11:00' };
+    expect(isItemAvailableAt(item, new Date('2026-12-29T08:00:00'))).toBe(true);
+    expect(isItemAvailableAt(item, new Date('2026-12-29T12:00:00'))).toBe(false);
+    expect(isItemAvailableAt(item, new Date('2026-12-29T11:00:00'))).toBe(false);
+  });
+
+  it('honors overnight windows', () => {
+    const item = { ...base, availableFrom: '18:00', availableTo: '02:00' };
+    expect(isItemAvailableAt(item, new Date('2026-12-29T23:00:00'))).toBe(true);
+    expect(isItemAvailableAt(item, new Date('2026-12-29T01:00:00'))).toBe(true);
+    expect(isItemAvailableAt(item, new Date('2026-12-29T12:00:00'))).toBe(false);
+  });
+});
+
+describe('parseOnlineOrderPayload', () => {
+  it('parses a valid payload and normalizes skus', () => {
+    const payload = parseOnlineOrderPayload(
+      JSON.stringify({
+        channel: 'foodHub',
+        source: 'GrabFood',
+        customerName: 'Linh',
+        lines: [{ sku: 'cf-001', quantity: 2, note: 'no ice' }],
+      })
+    );
+    expect(payload.lines[0].sku).toBe('CF-001');
+    expect(payload.source).toBe('GrabFood');
+  });
+
+  it('rejects invalid json, channels and empty lines', () => {
+    expect(() => parseOnlineOrderPayload('not json')).toThrow('Invalid JSON');
+    expect(() =>
+      parseOnlineOrderPayload(JSON.stringify({ channel: 'x', lines: [{}] }))
+    ).toThrow('Channel');
+    expect(() =>
+      parseOnlineOrderPayload(JSON.stringify({ channel: 'webOrder', lines: [] }))
+    ).toThrow('at least one line');
+    expect(() =>
+      parseOnlineOrderPayload(
+        JSON.stringify({
+          channel: 'webOrder',
+          lines: [{ sku: 'BNM', quantity: 0 }],
+        })
+      )
+    ).toThrow('positive');
+  });
+});
+
+describe('isItemAvailableAt edge branches', () => {
+  const base = createSeedWorkspace().menuItems[0];
+  const at = (h: number, m = 0) => new Date(2026, 11, 29, h, m);
+
+  it('supports open-ended windows', () => {
+    expect(
+      isItemAvailableAt({ ...base, availableFrom: '18:00' }, at(20))
+    ).toBe(true);
+    expect(isItemAvailableAt({ ...base, availableFrom: '18:00' }, at(9))).toBe(
+      false
+    );
+    expect(isItemAvailableAt({ ...base, availableTo: '11:00' }, at(9))).toBe(
+      true
+    );
+    expect(isItemAvailableAt({ ...base, availableTo: '11:00' }, at(20))).toBe(
+      false
+    );
+  });
+
+  it('treats malformed times as no constraint', () => {
+    expect(
+      isItemAvailableAt({ ...base, availableFrom: 'bad' }, at(12))
+    ).toBe(true);
+    expect(
+      isItemAvailableAt(
+        { ...base, availableFrom: 'bad', availableTo: 'also-bad' },
+        at(12)
+      )
+    ).toBe(true);
+  });
+});
+
+describe('parseOnlineOrderPayload edge branches', () => {
+  it('rejects non-object payloads and lines missing sku', () => {
+    expect(() => parseOnlineOrderPayload('[1,2]')).toThrow('JSON object');
+    expect(() =>
+      parseOnlineOrderPayload(
+        JSON.stringify({ channel: 'webOrder', lines: [{ quantity: 1 }] })
+      )
+    ).toThrow('needs a sku');
+    expect(() =>
+      parseOnlineOrderPayload(
+        JSON.stringify({ channel: 'webOrder', lines: ['nope'] })
+      )
+    ).toThrow('needs a sku');
+  });
+
+  it('defaults missing source and customer metadata', () => {
+    const payload = parseOnlineOrderPayload(
+      JSON.stringify({
+        channel: 'delivery',
+        lines: [{ sku: 'CF-001', quantity: 1 }],
+      })
+    );
+    expect(payload.source).toBe('External');
+    expect(payload.customerName).toBe('');
+    expect(payload.note).toBe('');
+    expect(payload.lines[0].note).toBeUndefined();
+  });
+
+  it('keeps note and customer name when present', () => {
+    const payload = parseOnlineOrderPayload(
+      JSON.stringify({
+        channel: 'delivery',
+        source: '  ',
+        customerName: 'An',
+        note: 'ring bell',
+        lines: [{ sku: 'CF-001', quantity: 1, note: 5 }],
+      })
+    );
+    expect(payload.source).toBe('External');
+    expect(payload.customerName).toBe('An');
+    expect(payload.note).toBe('ring bell');
   });
 });

@@ -546,3 +546,72 @@ export function buildAccountingExport(
     grandTotal: invoices.reduce((sum, invoice) => sum + invoice.total, 0),
   };
 }
+
+export function isItemAvailableAt(item: MenuItem, date: Date): boolean {
+  if (!item.active) return false;
+  if (!item.availableFrom && !item.availableTo) return true;
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  const parse = (value?: string) => {
+    if (!value) return null;
+    const [hours, mins] = value.split(':').map(Number);
+    if (!Number.isFinite(hours) || !Number.isFinite(mins)) return null;
+    return hours * 60 + mins;
+  };
+  const from = parse(item.availableFrom);
+  const to = parse(item.availableTo);
+  if (from !== null && to !== null) {
+    if (from <= to) return minutes >= from && minutes < to;
+    return minutes >= from || minutes < to;
+  }
+  if (from !== null) return minutes >= from;
+  if (to !== null) return minutes < to;
+  return true;
+}
+
+export interface OnlineOrderPayload {
+  channel: 'delivery' | 'webOrder' | 'foodHub';
+  source: string;
+  customerName: string;
+  note?: string;
+  lines: Array<{ sku: string; quantity: number; note?: string }>;
+}
+
+export function parseOnlineOrderPayload(json: string): OnlineOrderPayload {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new Error('Invalid JSON payload.');
+  }
+  if (!isRecord(value)) throw new Error('Payload must be a JSON object.');
+  if (!['delivery', 'webOrder', 'foodHub'].includes(String(value.channel))) {
+    throw new Error('Channel must be delivery, webOrder or foodHub.');
+  }
+  if (!Array.isArray(value.lines) || value.lines.length === 0) {
+    throw new Error('Payload needs at least one line.');
+  }
+  const lines = value.lines.map((line, index) => {
+    if (!isRecord(line) || typeof line.sku !== 'string' || !line.sku.trim()) {
+      throw new Error(`Line ${index + 1} needs a sku.`);
+    }
+    const quantity = Number(line.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error(`Line ${index + 1} quantity must be positive.`);
+    }
+    return {
+      sku: line.sku.trim().toUpperCase(),
+      quantity,
+      note: typeof line.note === 'string' ? line.note : undefined,
+    };
+  });
+  return {
+    channel: value.channel as OnlineOrderPayload['channel'],
+    source: typeof value.source === 'string' && value.source.trim()
+      ? value.source.trim()
+      : 'External',
+    customerName:
+      typeof value.customerName === 'string' ? value.customerName.trim() : '',
+    note: typeof value.note === 'string' ? value.note : '',
+    lines,
+  };
+}

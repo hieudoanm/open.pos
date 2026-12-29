@@ -13,6 +13,7 @@ import {
   PiCookingPot,
   PiDownloadSimple,
   PiGauge,
+  PiGlobe,
   PiMinus,
   PiMoon,
   PiPackage,
@@ -31,6 +32,7 @@ import {
 
 import {
   buildAccountingExport,
+  isItemAvailableAt,
   calculateLineAmount,
   calculateOrderTotals,
   changeDue,
@@ -71,6 +73,7 @@ type ModuleId =
   | 'inventory'
   | 'customers'
   | 'reservations'
+  | 'orders'
   | 'reports'
   | 'settings';
 
@@ -83,6 +86,7 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof PiGauge }> = [
   { id: 'inventory', label: 'Inventory', icon: PiPackage },
   { id: 'customers', label: 'Customers', icon: PiUsers },
   { id: 'reservations', label: 'Reservations', icon: PiCalendarCheck },
+  { id: 'orders', label: 'Online orders', icon: PiGlobe },
   { id: 'reports', label: 'Reports', icon: PiChartLineUp },
   { id: 'settings', label: 'Settings', icon: PiArrowCounterClockwise },
 ];
@@ -327,6 +331,7 @@ export default function PosApp() {
     useState('2026-12-29T18:30');
   const [reservationTableId, setReservationTableId] = useState('');
   const [reservationNote, setReservationNote] = useState('');
+  const [onlinePayload, setOnlinePayload] = useState('');
   const [cashier, setCashier] = useState('');
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
@@ -603,7 +608,8 @@ export default function PosApp() {
   function renderRegisterScreen() {
     const totals = selectedOrder ? calculateOrderTotals(selectedOrder) : null;
     const visibleItems = data.menuItems.filter(
-      (item) => item.active && item.categoryId === registerCategoryId
+      (item) =>
+        item.categoryId === registerCategoryId && isItemAvailableAt(item, now)
     );
 
     const createOrder = (event: FormEvent) => {
@@ -1470,6 +1476,7 @@ export default function PosApp() {
                   <th>Item</th>
                   <th>Station</th>
                   <th>Price</th>
+                  <th>Hours</th>
                   <th>Recipe</th>
                   <th>Status</th>
                   <th></th>
@@ -1505,6 +1512,49 @@ export default function PosApp() {
                           }
                         }}
                       />
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1">
+                        <input
+                          className="input input-bordered input-xs w-[4.5rem] font-mono"
+                          type="time"
+                          defaultValue={item.availableFrom ?? ''}
+                          key={`${item.id}-from-${item.availableFrom ?? ''}`}
+                          aria-label={`${item.name} available from`}
+                          onBlur={(event) => {
+                            const value = event.target.value;
+                            if (value !== (item.availableFrom ?? '')) {
+                              run(
+                                () =>
+                                  pos.updateMenuItem(item.id, {
+                                    availableFrom: value,
+                                  }),
+                                'Availability updated.'
+                              );
+                            }
+                          }}
+                        />
+                        <span className="text-base-content/40 text-xs">–</span>
+                        <input
+                          className="input input-bordered input-xs w-[4.5rem] font-mono"
+                          type="time"
+                          defaultValue={item.availableTo ?? ''}
+                          key={`${item.id}-to-${item.availableTo ?? ''}`}
+                          aria-label={`${item.name} available until`}
+                          onBlur={(event) => {
+                            const value = event.target.value;
+                            if (value !== (item.availableTo ?? '')) {
+                              run(
+                                () =>
+                                  pos.updateMenuItem(item.id, {
+                                    availableTo: value,
+                                  }),
+                                'Availability updated.'
+                              );
+                            }
+                          }}
+                        />
+                      </div>
                     </td>
                     <td className="text-xs">
                       {item.recipe.length > 0
@@ -1549,6 +1599,241 @@ export default function PosApp() {
             </table>
           </div>
         </Card>
+      </div>
+    );
+  }
+
+  function renderOrdersScreen() {
+    const inbox = data.onlineInbox ?? [];
+    const pending = inbox.filter((entry) => entry.status === 'pending');
+    const processed = inbox.filter((entry) => entry.status !== 'pending');
+    const history = [...data.orders]
+      .filter(
+        (order) => order.status === 'completed' || order.status === 'cancelled'
+      )
+      .sort((a, b) => (b.closedAt ?? b.openedAt).localeCompare(a.closedAt ?? a.openedAt))
+      .slice(0, 30);
+
+    const submitPayload = (event: FormEvent) => {
+      event.preventDefault();
+      run(() => {
+        pos.importOnlineOrder(onlinePayload);
+        setOnlinePayload('');
+      }, 'Online order imported to the review queue.');
+    };
+
+    return (
+      <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
+        <div className="space-y-5">
+          <Card>
+            <h2 className="text-lg font-black">Import online order</h2>
+            <p className="text-base-content/50 mt-1 text-xs">
+              Paste a webhook-style JSON payload from a delivery aggregator or
+              the web ordering endpoint. Lines are matched to menu items by SKU
+              during review.
+            </p>
+            <form className="mt-3 space-y-3" onSubmit={submitPayload}>
+              <textarea
+                className="textarea textarea-bordered h-36 w-full font-mono text-xs"
+                placeholder={
+                  '{\n  "channel": "foodHub",\n  "source": "GrabFood",\n  "customerName": "Linh",\n  "lines": [{ "sku": "CF-001", "quantity": 2 }]\n}'
+                }
+                value={onlinePayload}
+                onChange={(event) => setOnlinePayload(event.target.value)}
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                type="submit"
+                disabled={!onlinePayload.trim()}>
+                <PiUploadSimple /> Import for review
+              </button>
+            </form>
+          </Card>
+          {processed.length > 0 ? (
+            <Card>
+              <h2 className="text-lg font-black">Processed imports</h2>
+              <div className="mt-3 space-y-2">
+                {processed.slice(0, 8).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-center justify-between text-sm">
+                    <span>
+                      {entry.source} · {entry.customerName || 'Guest'}
+                    </span>
+                    <span
+                      className={cx(
+                        'badge badge-sm',
+                        entry.status === 'accepted'
+                          ? 'badge-success'
+                          : 'badge-neutral'
+                      )}>
+                      {entry.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+        </div>
+        <div className="space-y-5">
+          <Card>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-black">Review queue</h2>
+              <span className="badge badge-neutral">{pending.length} pending</span>
+            </div>
+            {pending.length === 0 ? (
+              <p className="text-base-content/50 mt-4 text-sm">
+                No online orders waiting for review.
+              </p>
+            ) : (
+              <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                {pending.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="border-base-300 rounded-2xl border p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="badge badge-outline badge-sm">
+                          {entry.source}
+                        </span>
+                        <span className="badge badge-neutral badge-sm">
+                          {CHANNEL_LABELS[entry.channel]}
+                        </span>
+                      </div>
+                      <span className="text-base-content/45 font-mono text-xs">
+                        {Math.max(
+                          0,
+                          Math.round(
+                            (now.getTime() - new Date(entry.receivedAt).getTime()) /
+                              60_000
+                          )
+                        )}
+                        m ago
+                      </span>
+                    </div>
+                    <p className="mt-2 font-bold">
+                      {entry.customerName || 'Online guest'}
+                    </p>
+                    <ul className="text-base-content/60 mt-2 space-y-1 text-sm">
+                      {entry.lines.map((line, index) => (
+                        <li key={index} className="flex justify-between gap-2">
+                          <span>
+                            {line.quantity} ×{' '}
+                            <span className="font-mono">{line.sku}</span>
+                          </span>
+                          {line.note ? (
+                            <span className="text-base-content/40 text-xs italic">
+                              {line.note}
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                    {entry.note ? (
+                      <p className="text-base-content/50 mt-2 text-xs italic">
+                        “{entry.note}”
+                      </p>
+                    ) : null}
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        className="btn btn-primary btn-sm flex-1"
+                        onClick={() =>
+                          run(() => {
+                            const orderId = pos.acceptOnlineOrder(entry.id);
+                            setSelectedOrderId(orderId);
+                          }, 'Online order accepted into the register.')
+                        }>
+                        <PiCheck /> Accept
+                      </button>
+                      <button
+                        className="btn btn-outline btn-sm"
+                        onClick={() =>
+                          run(
+                            () => pos.rejectOnlineOrder(entry.id),
+                            'Online order rejected.'
+                          )
+                        }>
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Order history</h2>
+            <div className="mt-4 overflow-x-auto">
+              <table className="table-sm table">
+                <thead>
+                  <tr>
+                    <th>Order</th>
+                    <th>Channel</th>
+                    <th>Closed</th>
+                    <th className="text-right">Total</th>
+                    <th>Status</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((order) => {
+                    const totals = calculateOrderTotals(order);
+                    return (
+                      <tr key={order.id}>
+                        <td>
+                          <div className="font-mono font-bold">
+                            {order.number}
+                          </div>
+                          {order.source ? (
+                            <div className="text-base-content/45 max-w-40 truncate text-xs">
+                              {order.source}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td>{CHANNEL_LABELS[order.channel]}</td>
+                        <td className="font-mono text-xs">
+                          {order.closedAt ? formatTime(order.closedAt) : '—'}
+                        </td>
+                        <td className="text-right font-mono">
+                          {formatVnd(totals.total)}
+                        </td>
+                        <td>
+                          <span
+                            className={cx(
+                              'badge badge-sm',
+                              order.status === 'completed'
+                                ? 'badge-success'
+                                : 'badge-neutral'
+                            )}>
+                            {STATUS_LABELS[order.status]}
+                          </span>
+                        </td>
+                        <td className="text-right">
+                          {order.status === 'completed' ? (
+                            <button
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => setReceiptOrderId(order.id)}>
+                              <PiReceipt /> Reprint
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {history.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="text-base-content/45 py-6 text-center">
+                        No completed orders yet.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
       </div>
     );
   }
@@ -2669,6 +2954,11 @@ export default function PosApp() {
       description:
         'Book tables, capture occasion notes and seat guests directly into service.',
     },
+    orders: {
+      title: 'Online orders & history',
+      description:
+        'Review imported aggregator and web orders before they enter service, and reprint past receipts.',
+    },
     reports: {
       title: 'Reports & shifts',
       description:
@@ -2698,9 +2988,11 @@ export default function PosApp() {
                   ? renderCustomersScreen()
                   : activeModule === 'reservations'
                     ? renderReservationsScreen()
-                    : activeModule === 'reports'
-                      ? renderReportsScreen()
-                      : renderSettingsScreen();
+                    : activeModule === 'orders'
+                      ? renderOrdersScreen()
+                      : activeModule === 'reports'
+                        ? renderReportsScreen()
+                        : renderSettingsScreen();
 
   if (!pos.hydrated) {
     return (

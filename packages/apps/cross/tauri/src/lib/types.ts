@@ -56,6 +56,8 @@ export interface MenuItem {
   active: boolean;
   modifierGroupIds: string[];
   recipe: RecipeLine[];
+  availableFrom?: string;
+  availableTo?: string;
 }
 
 export interface Ingredient {
@@ -169,6 +171,23 @@ export interface StockMovement {
   createdAt: string;
 }
 
+export interface OnlineInboxLine {
+  sku: string;
+  quantity: number;
+  note?: string;
+}
+
+export interface OnlineInboxOrder {
+  id: string;
+  channel: 'delivery' | 'webOrder' | 'foodHub';
+  source: string;
+  customerName: string;
+  note: string;
+  lines: OnlineInboxLine[];
+  status: 'pending' | 'accepted' | 'rejected';
+  receivedAt: string;
+}
+
 export interface RestaurantProfile {
   name: string;
   address: string;
@@ -191,6 +210,7 @@ export interface WorkspaceData {
   shifts: Shift[];
   reservations: Reservation[];
   stockMovements: StockMovement[];
+  onlineInbox?: OnlineInboxOrder[];
 }
 
 export interface OrderTotals {

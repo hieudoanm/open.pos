@@ -11,16 +11,26 @@
 6. operational reports and JSON portability
 7. clean-room landing page and branding
 
-## Next vertical slices
+## Completed vertical slices
 
 1. ~~receipt preview, change due and mixed tenders~~ (done)
 2. ~~menu/modifier administration~~ (done: item creation, price edits,
-   availability toggles, categories); item availability scheduling remains
-3. ~~stock count and waste workflows~~ (done); transfer and supplier receipt
-   workflows remain
-4. ~~kitchen aging indicators~~ (done); bump workflows and station-specific
-   filtering persistence remain
-5. online-order import adapters behind explicit review queues
-6. ~~accounting export handoff~~ (done: `open-pos.accounting-export.v1` JSON);
+   availability toggles, categories, modifier-group management)
+3. ~~stock count and waste workflows~~ (done)
+4. ~~kitchen aging indicators~~ (done); ~~bump workflows and station filter
+   persistence~~ (done)
+5. ~~online-order import review queue~~ (done: JSON payload import, accept/
+   reject review, SKU matching); automated aggregator adapters remain
+6. ~~item availability scheduling~~ (done: HH:mm windows incl. overnight)
+7. ~~order history with receipt reprint~~ (done)
+8. ~~per-order service charge editing~~ (done)
+9. ~~accounting export handoff~~ (done: `open-pos.accounting-export.v1` JSON);
    automated sync remains
-7. optional encrypted backup/sync without making network access mandatory
+
+## Next vertical slices
+
+1. item-level discounts and promotion engines
+2. ingredient internal transfer and supplier receipt workflows
+3. automated online-order adapters behind the review queue
+4. optional encrypted backup/sync without making network access mandatory
+5. hardware integration (receipt printers, cash drawers, kitchen buzzers)

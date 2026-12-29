@@ -11,6 +11,7 @@ import {
   loyaltyPointsForTotal,
   makeId,
   nextLineStatus,
+  parseOnlineOrderPayload,
   stockShortages,
   usageMovements,
   validateMenuItemDraft,
@@ -21,6 +22,7 @@ import { createSeedWorkspace } from './seed';
 import type {
   Category,
   Customer,
+  OnlineInboxOrder,
   DiningTable,
   KitchenStation,
   LineStatus,
@@ -104,7 +106,14 @@ export interface PosState {
     patch: Partial<
       Pick<
         MenuItem,
-        'name' | 'price' | 'vatRate' | 'station' | 'categoryId' | 'active'
+        | 'name'
+        | 'price'
+        | 'vatRate'
+        | 'station'
+        | 'categoryId'
+        | 'active'
+        | 'availableFrom'
+        | 'availableTo'
       >
     >
   ) => void;
@@ -131,6 +140,9 @@ export interface PosState {
     countedQuantity: number,
     note: string
   ) => void;
+  importOnlineOrder: (json: string) => string;
+  acceptOnlineOrder: (inboxId: string) => string;
+  rejectOnlineOrder: (inboxId: string) => void;
   createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
@@ -868,10 +880,24 @@ export function usePos(): PosState {
       patch: Partial<
         Pick<
           MenuItem,
-          'name' | 'price' | 'vatRate' | 'station' | 'categoryId' | 'active'
+          | 'name'
+          | 'price'
+          | 'vatRate'
+          | 'station'
+          | 'categoryId'
+          | 'active'
+          | 'availableFrom'
+          | 'availableTo'
         >
       >
     ) => {
+      const timeOk = (value?: string) =>
+        value === undefined ||
+        value === '' ||
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+      if (!timeOk(patch.availableFrom) || !timeOk(patch.availableTo)) {
+        throw new Error('Availability times must use HH:mm 24-hour format.');
+      }
       if (!data.menuItems.some((item) => item.id === itemId)) {
         throw new Error('Menu item not found.');
       }
@@ -1130,6 +1156,94 @@ export function usePos(): PosState {
     [data]
   );
 
+  const importOnlineOrder = useCallback((json: string) => {
+    const payload = parseOnlineOrderPayload(json);
+    const entry: OnlineInboxOrder = {
+      id: makeId('inbox'),
+      channel: payload.channel,
+      source: payload.source,
+      customerName: payload.customerName,
+      note: payload.note ?? '',
+      lines: payload.lines,
+      status: 'pending',
+      receivedAt: new Date().toISOString(),
+    };
+    setData((current) => ({
+      ...current,
+      onlineInbox: [entry, ...(current.onlineInbox ?? [])],
+    }));
+    return entry.id;
+  }, []);
+
+  const acceptOnlineOrder = useCallback(
+    (inboxId: string) => {
+      const entry = (data.onlineInbox ?? []).find(
+        (candidate) => candidate.id === inboxId
+      );
+      if (!entry) throw new Error('Online order not found.');
+      if (entry.status !== 'pending') {
+        throw new Error('Only pending online orders can be accepted.');
+      }
+      const lines = entry.lines.map((line) => {
+        const item = data.menuItems.find(
+          (candidate) => candidate.sku === line.sku.toUpperCase()
+        );
+        if (!item) throw new Error(`Unknown SKU ${line.sku} in online order.`);
+        if (!item.active) {
+          throw new Error(`${item.name} is inactive and cannot be ordered.`);
+        }
+        return { item, quantity: line.quantity, note: line.note };
+      });
+      const id = makeId('order');
+      const now = new Date().toISOString();
+      const order: Order = {
+        id,
+        number: nextOrderNumber(data),
+        channel: entry.channel,
+        status: 'open',
+        lines: lines.map(({ item, quantity, note }) => ({
+          id: makeId('line'),
+          menuItemId: item.id,
+          name: item.name,
+          quantity,
+          unitPrice: item.price,
+          vatRate: item.vatRate,
+          modifiers: [],
+          note: note ?? '',
+          status: 'queued' as const,
+          station: item.station,
+        })),
+        discountAmount: 0,
+        serviceChargeRate: 0,
+        payments: [],
+        openedAt: now,
+        source: `${entry.source}: ${entry.customerName || 'Online guest'}`,
+      };
+      setData((current) => ({
+        ...current,
+        orders: [order, ...current.orders],
+        onlineInbox: (current.onlineInbox ?? []).map((candidate) =>
+          candidate.id === inboxId
+            ? { ...candidate, status: 'accepted' as const }
+            : candidate
+        ),
+      }));
+      return id;
+    },
+    [data]
+  );
+
+  const rejectOnlineOrder = useCallback((inboxId: string) => {
+    setData((current) => ({
+      ...current,
+      onlineInbox: (current.onlineInbox ?? []).map((candidate) =>
+        candidate.id === inboxId
+          ? { ...candidate, status: 'rejected' as const }
+          : candidate
+      ),
+    }));
+  }, []);
+
   const createReservation = useCallback(
     (input: Omit<Reservation, 'id' | 'status'>) => {
       if (!input.customerName.trim())
@@ -1231,6 +1345,9 @@ export function usePos(): PosState {
     addModifierOption,
     bumpReadyLines,
     setOrderServiceCharge,
+    importOnlineOrder,
+    acceptOnlineOrder,
+    rejectOnlineOrder,
     createReservation,
     seatReservation,
     cancelReservation,

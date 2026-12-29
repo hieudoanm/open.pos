@@ -93,6 +93,7 @@ try {
     ['Inventory', '08-inventory.png'],
     ['Customers', '09-customers.png'],
     ['Reservations', '10-reservations.png'],
+    ['Online orders', '13-online-orders.png'],
     ['Reports', '11-reports.png'],
     ['Settings', '12-settings.png'],
   ];

@@ -2,6 +2,10 @@ import type { WorkspaceData } from './types';
 
 const openedAt = '2026-12-29T08:00:00.000Z';
 
+function minutesAgo(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
 export function createSeedWorkspace(): WorkspaceData {
   return {
     schemaVersion: 1,
@@ -471,6 +475,34 @@ export function createSeedWorkspace(): WorkspaceData {
         openedAt,
         openingCash: 500_000,
         status: 'open',
+      },
+    ],
+    onlineInbox: [
+      {
+        id: 'inbox-grab-1',
+        channel: 'foodHub',
+        source: 'GrabFood',
+        customerName: 'Linh Pham',
+        note: 'No cutlery please',
+        lines: [
+          { sku: 'FD-001', quantity: 2 },
+          { sku: 'TE-001', quantity: 2, note: 'Less ice' },
+        ],
+        status: 'pending',
+        receivedAt: minutesAgo(20),
+      },
+      {
+        id: 'inbox-web-1',
+        channel: 'webOrder',
+        source: 'Website',
+        customerName: 'Quang Tran',
+        note: '',
+        lines: [
+          { sku: 'CF-001', quantity: 1 },
+          { sku: 'DS-001', quantity: 1 },
+        ],
+        status: 'pending',
+        receivedAt: minutesAgo(10),
       },
     ],
     reservations: [
