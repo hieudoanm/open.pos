@@ -1,0 +1,209 @@
+export type KitchenStation = 'hotKitchen' | 'coldKitchen' | 'bar' | 'pass';
+
+export type OrderChannel =
+  'dineIn' | 'takeaway' | 'delivery' | 'webOrder' | 'foodHub';
+
+export type OrderStatus =
+  | 'open'
+  | 'sent'
+  | 'preparing'
+  | 'ready'
+  | 'served'
+  | 'completed'
+  | 'cancelled';
+
+export type LineStatus =
+  'queued' | 'sent' | 'preparing' | 'ready' | 'served' | 'cancelled';
+
+export type PaymentMethod = 'cash' | 'card' | 'bankTransfer' | 'eWallet';
+
+export type TableStatus =
+  'available' | 'seated' | 'ordering' | 'billed' | 'cleaning';
+
+export interface Category {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface ModifierOption {
+  id: string;
+  name: string;
+  priceDelta: number;
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: ModifierOption[];
+}
+
+export interface RecipeLine {
+  ingredientId: string;
+  quantity: number;
+}
+
+export interface MenuItem {
+  id: string;
+  sku: string;
+  name: string;
+  categoryId: string;
+  station: KitchenStation;
+  price: number;
+  vatRate: number;
+  active: boolean;
+  modifierGroupIds: string[];
+  recipe: RecipeLine[];
+}
+
+export interface Ingredient {
+  id: string;
+  sku: string;
+  name: string;
+  unit: string;
+  onHand: number;
+  reorderPoint: number;
+  unitCost: number;
+  expiryDate?: string;
+}
+
+export interface SelectedModifier {
+  id: string;
+  name: string;
+  priceDelta: number;
+}
+
+export interface OrderLine {
+  id: string;
+  menuItemId: string;
+  name: string;
+  station: KitchenStation;
+  quantity: number;
+  unitPrice: number;
+  vatRate: number;
+  modifiers: SelectedModifier[];
+  note: string;
+  status: LineStatus;
+}
+
+export interface Payment {
+  id: string;
+  method: PaymentMethod;
+  amount: number;
+  tenderedAt: string;
+}
+
+export interface Order {
+  id: string;
+  number: string;
+  channel: OrderChannel;
+  tableId?: string;
+  customerId?: string;
+  status: OrderStatus;
+  lines: OrderLine[];
+  discountAmount: number;
+  serviceChargeRate: number;
+  payments: Payment[];
+  openedAt: string;
+  closedAt?: string;
+  source?: string;
+}
+
+export interface DiningTable {
+  id: string;
+  label: string;
+  area: string;
+  capacity: number;
+  status: TableStatus;
+  activeOrderId?: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  tier: 'new' | 'regular' | 'vip';
+  points: number;
+  visits: number;
+  totalSpend: number;
+  favoriteItemIds: string[];
+  note: string;
+}
+
+export interface Shift {
+  id: string;
+  label: string;
+  cashier: string;
+  openedAt: string;
+  closedAt?: string;
+  openingCash: number;
+  closingCash?: number;
+  status: 'open' | 'closed';
+}
+
+export interface Reservation {
+  id: string;
+  customerName: string;
+  phone: string;
+  partySize: number;
+  startsAt: string;
+  tableId?: string;
+  status: 'booked' | 'seated' | 'completed' | 'cancelled';
+  note: string;
+}
+
+export type StockMovementType =
+  'purchase' | 'usage' | 'adjustment' | 'waste' | 'transferIn' | 'transferOut';
+
+export interface StockMovement {
+  id: string;
+  ingredientId: string;
+  type: StockMovementType;
+  quantity: number;
+  unitCost?: number;
+  reference: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface RestaurantProfile {
+  name: string;
+  address: string;
+  phone: string;
+  currency: 'VND';
+  serviceChargeRate: number;
+  defaultVatRate: number;
+}
+
+export interface WorkspaceData {
+  schemaVersion: 1;
+  restaurant: RestaurantProfile;
+  categories: Category[];
+  modifierGroups: ModifierGroup[];
+  menuItems: MenuItem[];
+  ingredients: Ingredient[];
+  tables: DiningTable[];
+  customers: Customer[];
+  orders: Order[];
+  shifts: Shift[];
+  reservations: Reservation[];
+  stockMovements: StockMovement[];
+}
+
+export interface OrderTotals {
+  subtotal: number;
+  discount: number;
+  serviceCharge: number;
+  vat: number;
+  total: number;
+  paid: number;
+  balance: number;
+}
+
+export interface StockShortage {
+  ingredientId: string;
+  required: number;
+  available: number;
+}

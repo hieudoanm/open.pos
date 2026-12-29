@@ -1,0 +1,375 @@
+import type {
+  Ingredient,
+  KitchenStation,
+  LineStatus,
+  MenuItem,
+  Order,
+  OrderLine,
+  OrderTotals,
+  Payment,
+  PaymentMethod,
+  Shift,
+  StockMovement,
+  StockShortage,
+  WorkspaceData,
+} from './types';
+
+export function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function formatVnd(value: number): string {
+  return `${new Intl.NumberFormat('vi-VN').format(Math.round(value))} ₫`;
+}
+
+export function calculateLineAmount(line: OrderLine): number {
+  const modifiers = line.modifiers.reduce(
+    (sum, modifier) => sum + modifier.priceDelta,
+    0
+  );
+  return Math.max(0, line.quantity * (line.unitPrice + modifiers));
+}
+
+export function calculateOrderTotals(order: Order): OrderTotals {
+  const activeLines = order.lines.filter((line) => line.status !== 'cancelled');
+  const subtotal = activeLines.reduce(
+    (sum, line) => sum + calculateLineAmount(line),
+    0
+  );
+  const discount = Math.min(
+    Math.max(0, order.discountAmount),
+    Math.max(0, subtotal)
+  );
+  const serviceCharge = Math.round(
+    (subtotal - discount) * order.serviceChargeRate
+  );
+  const vat = activeLines.reduce((sum, line) => {
+    const gross = calculateLineAmount(line);
+    const discounted =
+      subtotal === 0 ? gross : gross - (discount * gross) / subtotal;
+    return sum + Math.round(discounted * line.vatRate);
+  }, 0);
+  const total = subtotal - discount + serviceCharge + vat;
+  const paid = order.payments.reduce((sum, payment) => sum + payment.amount, 0);
+  return {
+    subtotal,
+    discount,
+    serviceCharge,
+    vat,
+    total,
+    paid,
+    balance: total - paid,
+  };
+}
+
+export function validateOrder(order: Order, menuItems: MenuItem[]): string[] {
+  const errors: string[] = [];
+  const activeLines = order.lines.filter((line) => line.status !== 'cancelled');
+  if (activeLines.length === 0)
+    errors.push('An order needs at least one item.');
+  if (order.discountAmount < 0) errors.push('Discount cannot be negative.');
+  if (order.serviceChargeRate < 0 || order.serviceChargeRate > 1) {
+    errors.push('Service charge must be between 0% and 100%.');
+  }
+  for (const line of activeLines) {
+    const item = menuItems.find(
+      (candidate) => candidate.id === line.menuItemId
+    );
+    if (!item) {
+      errors.push(`${line.name} is no longer in the menu.`);
+      continue;
+    }
+    if (!item.active) errors.push(`${item.name} is inactive.`);
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
+      errors.push(`${item.name} quantity must be positive.`);
+    }
+    if (line.unitPrice < 0)
+      errors.push(`${item.name} price cannot be negative.`);
+  }
+  const totals = calculateOrderTotals(order);
+  if (order.discountAmount > totals.subtotal) {
+    errors.push('Discount cannot exceed the order subtotal.');
+  }
+  return errors;
+}
+
+export function usageForOrder(
+  order: Order,
+  menuItems: MenuItem[]
+): Record<string, number> {
+  const usage: Record<string, number> = {};
+  for (const line of order.lines) {
+    if (line.status === 'cancelled') continue;
+    const item = menuItems.find(
+      (candidate) => candidate.id === line.menuItemId
+    );
+    if (!item) continue;
+    for (const recipeLine of item.recipe) {
+      usage[recipeLine.ingredientId] =
+        (usage[recipeLine.ingredientId] ?? 0) +
+        recipeLine.quantity * line.quantity;
+    }
+  }
+  return usage;
+}
+
+export function stockShortages(
+  ingredients: Ingredient[],
+  order: Order,
+  menuItems: MenuItem[]
+): StockShortage[] {
+  const usage = usageForOrder(order, menuItems);
+  return Object.entries(usage).flatMap(([ingredientId, required]) => {
+    const ingredient = ingredients.find(
+      (candidate) => candidate.id === ingredientId
+    );
+    const available = ingredient?.onHand ?? 0;
+    return available < required ? [{ ingredientId, required, available }] : [];
+  });
+}
+
+export function applyIngredientUsage(
+  ingredients: Ingredient[],
+  order: Order,
+  menuItems: MenuItem[]
+): Ingredient[] {
+  const usage = usageForOrder(order, menuItems);
+  return ingredients.map((ingredient) => ({
+    ...ingredient,
+    onHand: Math.max(0, ingredient.onHand - (usage[ingredient.id] ?? 0)),
+  }));
+}
+
+export function usageMovements(
+  order: Order,
+  menuItems: MenuItem[],
+  createdAt: string
+): StockMovement[] {
+  const usage = usageForOrder(order, menuItems);
+  return Object.entries(usage).map(([ingredientId, quantity]) => ({
+    id: makeId('move'),
+    ingredientId,
+    type: 'usage',
+    quantity,
+    reference: order.number,
+    note: `Consumed by ${order.number}`,
+    createdAt,
+  }));
+}
+
+const NEXT_LINE_STATUS: Partial<Record<LineStatus, LineStatus>> = {
+  queued: 'sent',
+  sent: 'preparing',
+  preparing: 'ready',
+  ready: 'served',
+};
+
+export function nextLineStatus(status: LineStatus): LineStatus | null {
+  return NEXT_LINE_STATUS[status] ?? null;
+}
+
+export function canCancelLine(status: LineStatus): boolean {
+  return status === 'queued' || status === 'sent';
+}
+
+export function deriveOrderStatus(order: Order): Order['status'] {
+  if (order.status === 'completed' || order.status === 'cancelled') {
+    return order.status;
+  }
+  const lines = order.lines.filter((line) => line.status !== 'cancelled');
+  if (lines.length === 0) return 'open';
+  if (lines.every((line) => line.status === 'queued')) return 'open';
+  if (lines.every((line) => line.status === 'served')) return 'served';
+  if (
+    lines.every((line) => line.status === 'ready' || line.status === 'served')
+  ) {
+    return 'ready';
+  }
+  if (lines.some((line) => line.status === 'preparing')) return 'preparing';
+  return 'sent';
+}
+
+export function openKitchenLines(
+  orders: Order[]
+): Array<{ order: Order; line: OrderLine }> {
+  return orders
+    .filter((order) => !['completed', 'cancelled'].includes(order.status))
+    .flatMap((order) =>
+      order.lines
+        .filter((line) => ['sent', 'preparing', 'ready'].includes(line.status))
+        .map((line) => ({ order, line }))
+    );
+}
+
+export function kitchenLoadByStation(
+  orders: Order[]
+): Record<KitchenStation, number> {
+  const load: Record<KitchenStation, number> = {
+    hotKitchen: 0,
+    coldKitchen: 0,
+    bar: 0,
+    pass: 0,
+  };
+  for (const item of openKitchenLines(orders)) {
+    if (item.line.status !== 'ready')
+      load[item.line.station] += item.line.quantity;
+  }
+  return load;
+}
+
+export function paymentTotals(orders: Order[]): Record<PaymentMethod, number> {
+  const totals: Record<PaymentMethod, number> = {
+    cash: 0,
+    card: 0,
+    bankTransfer: 0,
+    eWallet: 0,
+  };
+  for (const order of orders) {
+    for (const payment of order.payments) {
+      totals[payment.method] += payment.amount;
+    }
+  }
+  return totals;
+}
+
+export function completedOrdersInShift(orders: Order[], shift: Shift): Order[] {
+  const opened = new Date(shift.openedAt).getTime();
+  const closed = shift.closedAt
+    ? new Date(shift.closedAt).getTime()
+    : Number.POSITIVE_INFINITY;
+  return orders.filter((order) => {
+    if (order.status !== 'completed' || !order.closedAt) return false;
+    const at = new Date(order.closedAt).getTime();
+    return at >= opened && at <= closed;
+  });
+}
+
+export function shiftMetrics(orders: Order[], shift: Shift) {
+  const completed = completedOrdersInShift(orders, shift);
+  const totals = completed.map(calculateOrderTotals);
+  const grossSales = totals.reduce((sum, total) => sum + total.subtotal, 0);
+  const netSales = totals.reduce((sum, total) => sum + total.total, 0);
+  const payments = paymentTotals(completed);
+  return {
+    orderCount: completed.length,
+    grossSales,
+    netSales,
+    averageTicket:
+      completed.length === 0 ? 0 : Math.round(netSales / completed.length),
+    payments,
+    expectedCash: shift.openingCash + payments.cash,
+  };
+}
+
+export function salesByChannel(
+  orders: Order[]
+): Array<{ channel: Order['channel']; total: number; count: number }> {
+  const rows = new Map<Order['channel'], { total: number; count: number }>();
+  for (const order of orders.filter(
+    (candidate) => candidate.status === 'completed'
+  )) {
+    const row = rows.get(order.channel) ?? { total: 0, count: 0 };
+    row.total += calculateOrderTotals(order).total;
+    row.count += 1;
+    rows.set(order.channel, row);
+  }
+  return Array.from(rows.entries()).map(([channel, row]) => ({
+    channel,
+    ...row,
+  }));
+}
+
+export function salesByCategory(
+  orders: Order[],
+  menuItems: MenuItem[]
+): Array<{ categoryId: string; total: number; quantity: number }> {
+  const itemById = new Map(menuItems.map((item) => [item.id, item]));
+  const rows = new Map<string, { total: number; quantity: number }>();
+  for (const order of orders.filter(
+    (candidate) => candidate.status === 'completed'
+  )) {
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      const item = itemById.get(line.menuItemId);
+      if (!item) continue;
+      const row = rows.get(item.categoryId) ?? { total: 0, quantity: 0 };
+      row.total += calculateLineAmount(line);
+      row.quantity += line.quantity;
+      rows.set(item.categoryId, row);
+    }
+  }
+  return Array.from(rows.entries()).map(([categoryId, row]) => ({
+    categoryId,
+    ...row,
+  }));
+}
+
+export function topMenuItems(
+  orders: Order[]
+): Array<{ name: string; quantity: number; total: number }> {
+  const rows = new Map<string, { quantity: number; total: number }>();
+  for (const order of orders.filter(
+    (candidate) => candidate.status === 'completed'
+  )) {
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      const row = rows.get(line.name) ?? { quantity: 0, total: 0 };
+      row.quantity += line.quantity;
+      row.total += calculateLineAmount(line);
+      rows.set(line.name, row);
+    }
+  }
+  return Array.from(rows.entries())
+    .map(([name, row]) => ({ name, ...row }))
+    .sort((a, b) => b.quantity - a.quantity);
+}
+
+export function lowStockIngredients(ingredients: Ingredient[]): Ingredient[] {
+  return ingredients.filter(
+    (ingredient) => ingredient.onHand <= ingredient.reorderPoint
+  );
+}
+
+export function loyaltyPointsForTotal(total: number): number {
+  return Math.floor(total / 100_000);
+}
+
+export function paymentLabel(method: Payment['method']): string {
+  return {
+    cash: 'Cash',
+    card: 'Card',
+    bankTransfer: 'Bank transfer',
+    eWallet: 'E-wallet',
+  }[method];
+}
+
+export function stationLabel(station: KitchenStation): string {
+  return {
+    hotKitchen: 'Hot kitchen',
+    coldKitchen: 'Cold kitchen',
+    bar: 'Bar',
+    pass: 'Pass',
+  }[station];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isWorkspaceData(value: unknown): value is WorkspaceData {
+  if (!isRecord(value)) return false;
+  return (
+    value.schemaVersion === 1 &&
+    isRecord(value.restaurant) &&
+    Array.isArray(value.categories) &&
+    Array.isArray(value.modifierGroups) &&
+    Array.isArray(value.menuItems) &&
+    Array.isArray(value.ingredients) &&
+    Array.isArray(value.tables) &&
+    Array.isArray(value.customers) &&
+    Array.isArray(value.orders) &&
+    Array.isArray(value.shifts) &&
+    Array.isArray(value.reservations) &&
+    Array.isArray(value.stockMovements)
+  );
+}

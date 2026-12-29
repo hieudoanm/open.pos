@@ -1,0 +1,2046 @@
+'use client';
+
+import { useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import {
+  PiArrowCounterClockwise,
+  PiBell,
+  PiCalendarCheck,
+  PiCaretLeft,
+  PiChartLineUp,
+  PiCheck,
+  PiCoffee,
+  PiCookingPot,
+  PiDownloadSimple,
+  PiGauge,
+  PiMinus,
+  PiMoon,
+  PiPackage,
+  PiPlus,
+  PiReceipt,
+  PiStorefront,
+  PiSun,
+  PiTable,
+  PiTrash,
+  PiUploadSimple,
+  PiUsers,
+  PiWarningCircle,
+} from 'react-icons/pi';
+
+import {
+  calculateLineAmount,
+  calculateOrderTotals,
+  formatVnd,
+  kitchenLoadByStation,
+  lowStockIngredients,
+  nextLineStatus,
+  openKitchenLines,
+  paymentLabel,
+  paymentTotals,
+  salesByCategory,
+  salesByChannel,
+  shiftMetrics,
+  stationLabel,
+  topMenuItems,
+} from '@/lib/pos';
+import { usePos } from '@/lib/usePos';
+import type {
+  KitchenStation,
+  LineStatus,
+  MenuItem,
+  ModifierGroup,
+  Order,
+  OrderChannel,
+  PaymentMethod,
+  TableStatus,
+  WorkspaceData,
+} from '@/lib/types';
+
+type ModuleId =
+  | 'dashboard'
+  | 'pos'
+  | 'tables'
+  | 'kitchen'
+  | 'inventory'
+  | 'customers'
+  | 'reservations'
+  | 'reports'
+  | 'settings';
+
+const MODULES: Array<{ id: ModuleId; label: string; icon: typeof PiGauge }> = [
+  { id: 'dashboard', label: 'Overview', icon: PiGauge },
+  { id: 'pos', label: 'Register', icon: PiStorefront },
+  { id: 'tables', label: 'Tables', icon: PiTable },
+  { id: 'kitchen', label: 'Kitchen display', icon: PiCookingPot },
+  { id: 'inventory', label: 'Inventory', icon: PiPackage },
+  { id: 'customers', label: 'Customers', icon: PiUsers },
+  { id: 'reservations', label: 'Reservations', icon: PiCalendarCheck },
+  { id: 'reports', label: 'Reports', icon: PiChartLineUp },
+  { id: 'settings', label: 'Settings', icon: PiArrowCounterClockwise },
+];
+
+const CHANNEL_LABELS: Record<OrderChannel, string> = {
+  dineIn: 'Dine in',
+  takeaway: 'Takeaway',
+  delivery: 'Delivery',
+  webOrder: 'Web order',
+  foodHub: 'Food hub',
+};
+
+const STATUS_LABELS: Record<Order['status'], string> = {
+  open: 'Open',
+  sent: 'Sent',
+  preparing: 'Preparing',
+  ready: 'Ready',
+  served: 'Served',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+function cx(...classes: Array<string | false | undefined>): string {
+  return classes.filter(Boolean).join(' ');
+}
+
+function Card({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={cx(
+        'card border-base-300 bg-base-100 border shadow-sm',
+        className
+      )}>
+      <div className="card-body p-5">{children}</div>
+    </section>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <Card>
+      <p className="text-base-content/50 text-xs font-bold tracking-[0.18em] uppercase">
+        {label}
+      </p>
+      <p className="mt-2 font-mono text-2xl font-black tracking-tight">
+        {value}
+      </p>
+      <p className="text-base-content/50 mt-1 text-xs">{detail}</p>
+    </Card>
+  );
+}
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="border-base-300 grid place-items-center rounded-2xl border border-dashed p-10 text-center">
+      <PiWarningCircle className="text-base-content/30 mb-3 size-8" />
+      <h3 className="font-bold">{title}</h3>
+      <p className="text-base-content/50 mt-1 max-w-md text-sm">{body}</p>
+    </div>
+  );
+}
+
+function ModuleHeader({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 className="text-2xl font-black tracking-tight">{title}</h1>
+        <p className="text-base-content/55 mt-1 max-w-2xl text-sm">
+          {description}
+        </p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function orderBadgeClass(status: Order['status']): string {
+  if (status === 'completed') return 'badge-success';
+  if (status === 'cancelled') return 'badge-error';
+  if (status === 'preparing' || status === 'sent') return 'badge-warning';
+  if (status === 'ready' || status === 'served') return 'badge-info';
+  return 'badge-neutral';
+}
+
+function lineBadgeClass(status: LineStatus): string {
+  if (status === 'cancelled') return 'badge-error';
+  if (status === 'served') return 'badge-success';
+  if (status === 'ready') return 'badge-info';
+  if (status === 'preparing' || status === 'sent') return 'badge-warning';
+  return 'badge-neutral';
+}
+
+function tableBadgeClass(status: TableStatus): string {
+  if (status === 'available') return 'badge-success';
+  if (status === 'cleaning') return 'badge-warning';
+  if (status === 'billed') return 'badge-info';
+  return 'badge-neutral';
+}
+
+function activeOrders(data: WorkspaceData): Order[] {
+  return data.orders.filter(
+    (order) => order.status !== 'completed' && order.status !== 'cancelled'
+  );
+}
+
+function defaultModifierIds(item: MenuItem, data: WorkspaceData): string[] {
+  return data.modifierGroups
+    .filter(
+      (group) =>
+        item.modifierGroupIds.includes(group.id) && group.minSelections > 0
+    )
+    .map((group) => group.options[0]?.id)
+    .filter((id): id is string => Boolean(id));
+}
+
+function formatTime(value: string): string {
+  return new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  }).format(new Date(value));
+}
+
+export default function PosApp() {
+  const pos = usePos();
+  const { data } = pos;
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme?.includes('dark')
+      ? 'dark'
+      : 'light'
+  );
+  const [notice, setNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string>('');
+  const [registerChannel, setRegisterChannel] =
+    useState<OrderChannel>('dineIn');
+  const [registerTableId, setRegisterTableId] = useState('table-a1');
+  const [registerCustomerId, setRegisterCustomerId] =
+    useState('customer-guest');
+  const [registerCategoryId, setRegisterCategoryId] = useState(
+    data.categories[0]?.id ?? ''
+  );
+  const [discountInput, setDiscountInput] = useState('0');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [customizingItemId, setCustomizingItemId] = useState<string | null>(
+    null
+  );
+  const [customQuantity, setCustomQuantity] = useState('1');
+  const [customModifierIds, setCustomModifierIds] = useState<string[]>([]);
+  const [customNote, setCustomNote] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerNote, setCustomerNote] = useState('');
+  const [sourceId, setSourceId] = useState('');
+  const [targetId, setTargetId] = useState('');
+  const [transferOrderId, setTransferOrderId] = useState('');
+  const [transferTableId, setTransferTableId] = useState('');
+  const [inventoryIngredientId, setInventoryIngredientId] = useState(
+    data.ingredients[0]?.id ?? ''
+  );
+  const [inventoryQuantity, setInventoryQuantity] = useState('');
+  const [inventoryUnitCost, setInventoryUnitCost] = useState('');
+  const [inventoryNote, setInventoryNote] = useState('');
+  const [reservationCustomerName, setReservationCustomerName] = useState('');
+  const [reservationPhone, setReservationPhone] = useState('');
+  const [reservationPartySize, setReservationPartySize] = useState('2');
+  const [reservationStartsAt, setReservationStartsAt] =
+    useState('2026-12-29T18:30');
+  const [reservationTableId, setReservationTableId] = useState('');
+  const [reservationNote, setReservationNote] = useState('');
+  const [cashier, setCashier] = useState('');
+  const [openingCash, setOpeningCash] = useState('500000');
+  const [closingCash, setClosingCash] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openOrders = useMemo(() => activeOrders(data), [data]);
+  const selectedOrder = useMemo(
+    () =>
+      data.orders.find(
+        (order) => order.id === selectedOrderId && order.status !== 'cancelled'
+      ) ?? openOrders[0],
+    [data.orders, openOrders, selectedOrderId]
+  );
+  const currentShift = data.shifts.find((shift) => shift.status === 'open');
+  const completedRevenue = data.orders
+    .filter((order) => order.status === 'completed')
+    .reduce((sum, order) => sum + calculateOrderTotals(order).total, 0);
+  const kitchenLoad = kitchenLoadByStation(data.orders);
+  const lowStock = lowStockIngredients(data.ingredients);
+  const customizingItem = data.menuItems.find(
+    (item) => item.id === customizingItemId
+  );
+
+  const run = (action: () => void, success?: string) => {
+    try {
+      action();
+      if (success) setNotice({ kind: 'success', text: success });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Operation failed.',
+      });
+    }
+  };
+
+  const changeTheme = (next: 'light' | 'dark') => {
+    setTheme(next);
+    document.documentElement.dataset.theme = `open-pos-${next}`;
+    window.localStorage.setItem('open-pos-theme', `open-pos-${next}`);
+  };
+
+  const exportFile = () => {
+    const blob = new Blob([pos.exportWorkspace()], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `open-pos-workspace-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    void file.text().then((json) => {
+      run(() => pos.importWorkspace(json), 'Workspace imported.');
+      event.target.value = '';
+    });
+  };
+
+  const toggleCustomModifier = (group: ModifierGroup, optionId: string) => {
+    const groupOptionIds = group.options.map((option) => option.id);
+    setCustomModifierIds((current) => {
+      if (current.includes(optionId)) {
+        return current.filter((id) => id !== optionId);
+      }
+      const withoutGroup = current.filter((id) => !groupOptionIds.includes(id));
+      const selectedInGroup = current.length - withoutGroup.length;
+      if (group.maxSelections === 1) return [...withoutGroup, optionId];
+      if (selectedInGroup >= group.maxSelections) return current;
+      return [...current, optionId];
+    });
+  };
+
+  const openCustomizer = (item: MenuItem) => {
+    setCustomizingItemId(item.id);
+    setCustomQuantity('1');
+    setCustomModifierIds(defaultModifierIds(item, data));
+    setCustomNote('');
+  };
+
+  const addCustomizedLine = () => {
+    if (!selectedOrder || !customizingItem) return;
+    run(() => {
+      pos.addLine(
+        selectedOrder.id,
+        customizingItem.id,
+        Number(customQuantity) || 1,
+        customModifierIds,
+        customNote
+      );
+      setCustomizingItemId(null);
+    }, `${customizingItem.name} added.`);
+  };
+
+  function renderDashboardScreen() {
+    const shift = currentShift ? shiftMetrics(data.orders, currentShift) : null;
+    return (
+      <div className="space-y-5">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <MetricCard
+            label="Completed revenue"
+            value={formatVnd(completedRevenue)}
+            detail="All completed local orders"
+          />
+          <MetricCard
+            label="Active orders"
+            value={String(openOrders.length)}
+            detail="Across dine-in and online channels"
+          />
+          <MetricCard
+            label="Kitchen queue"
+            value={String(
+              kitchenLoad.hotKitchen + kitchenLoad.coldKitchen + kitchenLoad.bar
+            )}
+            detail={`${kitchenLoad.bar} bar · ${kitchenLoad.hotKitchen} hot · ${kitchenLoad.coldKitchen} cold`}
+          />
+          <MetricCard
+            label="Low stock"
+            value={String(lowStock.length)}
+            detail="Ingredients at or below reorder point"
+          />
+        </div>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <Card className="xl:col-span-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black">Live service board</h2>
+                <p className="text-base-content/55 text-sm">
+                  Orders currently moving through tables, counter and kitchen.
+                </p>
+              </div>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveModule('pos')}>
+                <PiPlus /> New sale
+              </button>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="table-sm table">
+                <thead>
+                  <tr>
+                    <th>Order</th>
+                    <th>Channel</th>
+                    <th>Table</th>
+                    <th>Status</th>
+                    <th className="text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {openOrders.map((order) => (
+                    <tr
+                      key={order.id}
+                      className="hover"
+                      onClick={() => {
+                        setSelectedOrderId(order.id);
+                        setActiveModule('pos');
+                      }}>
+                      <td className="font-mono font-bold">{order.number}</td>
+                      <td>{CHANNEL_LABELS[order.channel]}</td>
+                      <td>
+                        {data.tables.find((table) => table.id === order.tableId)
+                          ?.label ?? '—'}
+                      </td>
+                      <td>
+                        <span
+                          className={cx(
+                            'badge badge-sm',
+                            orderBadgeClass(order.status)
+                          )}>
+                          {STATUS_LABELS[order.status]}
+                        </span>
+                      </td>
+                      <td className="text-right font-mono">
+                        {formatVnd(calculateOrderTotals(order).total)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {openOrders.length === 0 ? (
+                <EmptyState
+                  title="No active orders"
+                  body="Start a dine-in, takeaway or online order from the register."
+                />
+              ) : null}
+            </div>
+          </Card>
+          <div className="space-y-5">
+            <Card>
+              <h2 className="text-lg font-black">Open shift</h2>
+              {currentShift && shift ? (
+                <dl className="mt-3 space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/50">Cashier</dt>
+                    <dd>{currentShift.cashier}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/50">Orders</dt>
+                    <dd>{shift.orderCount}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/50">Net sales</dt>
+                    <dd className="font-mono">{formatVnd(shift.netSales)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/50">Expected cash</dt>
+                    <dd className="font-mono">
+                      {formatVnd(shift.expectedCash)}
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="text-base-content/55 mt-2 text-sm">
+                  No shift is open. Open one from Reports before service.
+                </p>
+              )}
+            </Card>
+            <Card>
+              <h2 className="text-lg font-black">Stock alerts</h2>
+              <div className="mt-3 space-y-2">
+                {lowStock.slice(0, 5).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 text-sm">
+                    <span>{item.name}</span>
+                    <span className="badge badge-warning badge-sm">
+                      {item.onHand} {item.unit}
+                    </span>
+                  </div>
+                ))}
+                {lowStock.length === 0 ? (
+                  <p className="text-base-content/55 text-sm">
+                    No ingredient is below its reorder point.
+                  </p>
+                ) : null}
+              </div>
+            </Card>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderRegisterScreen() {
+    const totals = selectedOrder ? calculateOrderTotals(selectedOrder) : null;
+    const visibleItems = data.menuItems.filter(
+      (item) => item.active && item.categoryId === registerCategoryId
+    );
+
+    const createOrder = (event: FormEvent) => {
+      event.preventDefault();
+      run(() => {
+        const id = pos.createOrder({
+          channel: registerChannel,
+          tableId: registerChannel === 'dineIn' ? registerTableId : undefined,
+          customerId: registerCustomerId,
+        });
+        setSelectedOrderId(id);
+      }, 'Order created.');
+    };
+
+    return (
+      <div className="grid gap-5 xl:grid-cols-[1fr_430px]">
+        <div className="space-y-5">
+          <Card>
+            <h2 className="text-lg font-black">Start order</h2>
+            <form
+              className="mt-4 grid gap-3 md:grid-cols-4"
+              onSubmit={createOrder}>
+              <label className="form-control">
+                <span className="label-text mb-1 text-xs font-bold">
+                  Channel
+                </span>
+                <select
+                  className="select select-bordered select-sm"
+                  value={registerChannel}
+                  onChange={(event) =>
+                    setRegisterChannel(event.target.value as OrderChannel)
+                  }>
+                  {Object.entries(CHANNEL_LABELS).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-control">
+                <span className="label-text mb-1 text-xs font-bold">Table</span>
+                <select
+                  className="select select-bordered select-sm"
+                  value={registerTableId}
+                  disabled={registerChannel !== 'dineIn'}
+                  onChange={(event) => setRegisterTableId(event.target.value)}>
+                  {data.tables
+                    .filter((table) => !table.activeOrderId)
+                    .map((table) => (
+                      <option key={table.id} value={table.id}>
+                        {table.label} · {table.area}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="form-control">
+                <span className="label-text mb-1 text-xs font-bold">
+                  Customer
+                </span>
+                <select
+                  className="select select-bordered select-sm"
+                  value={registerCustomerId}
+                  onChange={(event) =>
+                    setRegisterCustomerId(event.target.value)
+                  }>
+                  {data.customers.map((customer) => (
+                    <option key={customer.id} value={customer.id}>
+                      {customer.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="btn btn-primary btn-sm self-end" type="submit">
+                <PiPlus /> Create
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <div className="flex flex-wrap gap-2">
+              {data.categories.map((category) => (
+                <button
+                  key={category.id}
+                  className={cx(
+                    'btn btn-sm',
+                    registerCategoryId === category.id
+                      ? 'btn-neutral'
+                      : 'btn-ghost'
+                  )}
+                  onClick={() => setRegisterCategoryId(category.id)}>
+                  {category.name}
+                </button>
+              ))}
+            </div>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleItems.map((item) => (
+                <button
+                  key={item.id}
+                  className="border-base-300 bg-base-100 hover:border-neutral rounded-2xl border p-4 text-left transition hover:shadow-md"
+                  disabled={!selectedOrder}
+                  onClick={() => openCustomizer(item)}>
+                  <span className="bg-base-200 mb-3 grid size-10 place-items-center rounded-xl">
+                    {item.station === 'bar' ? <PiCoffee /> : <PiCookingPot />}
+                  </span>
+                  <span className="block font-bold">{item.name}</span>
+                  <span className="text-base-content/50 mt-1 block text-xs">
+                    {stationLabel(item.station)} · {item.sku}
+                  </span>
+                  <span className="mt-3 block font-mono font-black">
+                    {formatVnd(item.price)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </div>
+        <Card className="h-fit xl:sticky xl:top-0">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-black">Current check</h2>
+              <p className="text-base-content/50 text-sm">
+                {selectedOrder
+                  ? `${selectedOrder.number} · ${CHANNEL_LABELS[selectedOrder.channel]}`
+                  : 'No active order selected'}
+              </p>
+            </div>
+            {selectedOrder ? (
+              <span
+                className={cx('badge', orderBadgeClass(selectedOrder.status))}>
+                {STATUS_LABELS[selectedOrder.status]}
+              </span>
+            ) : null}
+          </div>
+          {selectedOrder && totals ? (
+            <>
+              <div className="mt-4 max-h-80 space-y-3 overflow-y-auto pr-1">
+                {selectedOrder.lines.map((line) => (
+                  <div
+                    key={line.id}
+                    className="border-base-300 rounded-xl border p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-bold">{line.name}</p>
+                        <p className="text-base-content/50 text-xs">
+                          {line.modifiers
+                            .map((modifier) => modifier.name)
+                            .join(' · ') || 'No modifiers'}
+                          {line.note ? ` · ${line.note}` : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={cx(
+                          'badge badge-sm',
+                          lineBadgeClass(line.status)
+                        )}>
+                        {line.status}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <div className="join">
+                        <button
+                          className="btn btn-xs join-item"
+                          disabled={line.status !== 'queued'}
+                          onClick={() =>
+                            run(() =>
+                              pos.updateLineQuantity(
+                                selectedOrder.id,
+                                line.id,
+                                line.quantity - 1
+                              )
+                            )
+                          }>
+                          <PiMinus />
+                        </button>
+                        <span className="join-item grid min-w-10 place-items-center px-2 font-mono text-sm font-bold">
+                          {line.quantity}
+                        </span>
+                        <button
+                          className="btn btn-xs join-item"
+                          disabled={line.status !== 'queued'}
+                          onClick={() =>
+                            run(() =>
+                              pos.updateLineQuantity(
+                                selectedOrder.id,
+                                line.id,
+                                line.quantity + 1
+                              )
+                            )
+                          }>
+                          <PiPlus />
+                        </button>
+                      </div>
+                      <span className="font-mono text-sm font-bold">
+                        {formatVnd(calculateLineAmount(line))}
+                      </span>
+                      <button
+                        className="btn btn-ghost btn-xs text-error"
+                        disabled={
+                          line.status !== 'queued' && line.status !== 'sent'
+                        }
+                        onClick={() =>
+                          run(() => pos.cancelLine(selectedOrder.id, line.id))
+                        }>
+                        <PiTrash />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {selectedOrder.lines.length === 0 ? (
+                  <EmptyState
+                    title="No items yet"
+                    body="Choose menu items on the left to build this check."
+                  />
+                ) : null}
+              </div>
+              <div className="border-base-300 mt-4 space-y-2 border-t pt-4 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-base-content/55">Subtotal</span>
+                  <span className="font-mono">
+                    {formatVnd(totals.subtotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-base-content/55">Service charge</span>
+                  <span className="font-mono">
+                    {formatVnd(totals.serviceCharge)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-base-content/55">VAT</span>
+                  <span className="font-mono">{formatVnd(totals.vat)}</span>
+                </div>
+                <label className="flex items-center justify-between gap-3">
+                  <span className="text-base-content/55">Discount</span>
+                  <input
+                    className="input input-bordered input-sm w-32 text-right font-mono"
+                    type="number"
+                    min="0"
+                    value={discountInput}
+                    onChange={(event) => setDiscountInput(event.target.value)}
+                  />
+                </label>
+                <div className="flex justify-between text-lg font-black">
+                  <span>Total</span>
+                  <span className="font-mono">{formatVnd(totals.total)}</span>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-[1fr_130px] gap-2">
+                <select
+                  className="select select-bordered select-sm"
+                  value={paymentMethod}
+                  onChange={(event) =>
+                    setPaymentMethod(event.target.value as PaymentMethod)
+                  }>
+                  {(
+                    [
+                      'cash',
+                      'card',
+                      'bankTransfer',
+                      'eWallet',
+                    ] as PaymentMethod[]
+                  ).map((method) => (
+                    <option key={method} value={method}>
+                      {paymentLabel(method)}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input input-bordered input-sm text-right font-mono"
+                  type="number"
+                  min="0"
+                  placeholder={String(Math.max(0, totals.balance))}
+                  value={paymentAmount}
+                  onChange={(event) => setPaymentAmount(event.target.value)}
+                />
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  className="btn btn-outline btn-sm"
+                  disabled={
+                    !selectedOrder.lines.some(
+                      (line) => line.status === 'queued'
+                    )
+                  }
+                  onClick={() =>
+                    run(
+                      () => pos.sendOrder(selectedOrder.id),
+                      'Order sent to kitchen.'
+                    )
+                  }>
+                  <PiBell /> Send kitchen
+                </button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={selectedOrder.lines.length === 0}
+                  onClick={() =>
+                    run(
+                      () =>
+                        pos.closeOrder(selectedOrder.id, {
+                          discountAmount: Number(discountInput) || 0,
+                          payments: [
+                            {
+                              method: paymentMethod,
+                              amount: Number(paymentAmount) || totals.balance,
+                            },
+                          ],
+                        }),
+                      'Order completed and inventory consumed.'
+                    )
+                  }>
+                  <PiReceipt /> Pay & close
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm text-error"
+                  onClick={() =>
+                    run(
+                      () => pos.cancelOrder(selectedOrder.id),
+                      'Order cancelled.'
+                    )
+                  }>
+                  Cancel order
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() =>
+                    setPaymentAmount(String(Math.max(0, totals.balance)))
+                  }>
+                  Exact amount
+                </button>
+              </div>
+            </>
+          ) : (
+            <EmptyState
+              title="No active check"
+              body="Create a new order or select one from the live service board."
+            />
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  function renderTablesScreen() {
+    return (
+      <div className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {data.tables.map((table) => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === table.activeOrderId
+            );
+            return (
+              <Card key={table.id}>
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h2 className="text-xl font-black">{table.label}</h2>
+                    <p className="text-base-content/50 text-sm">
+                      {table.area} · {table.capacity} seats
+                    </p>
+                  </div>
+                  <span className={cx('badge', tableBadgeClass(table.status))}>
+                    {table.status}
+                  </span>
+                </div>
+                <div className="mt-4 min-h-12 text-sm">
+                  {order ? (
+                    <>
+                      <p className="font-mono font-bold">{order.number}</p>
+                      <p className="text-base-content/50">
+                        {order.lines.length} item lines ·{' '}
+                        {formatVnd(calculateOrderTotals(order).total)}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-base-content/45">Ready for seating</p>
+                  )}
+                </div>
+                {order ? (
+                  <button
+                    className="btn btn-outline btn-sm mt-4"
+                    onClick={() => {
+                      setSelectedOrderId(order.id);
+                      setActiveModule('pos');
+                    }}>
+                    Open check
+                  </button>
+                ) : null}
+              </Card>
+            );
+          })}
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card>
+            <h2 className="text-lg font-black">Merge checks</h2>
+            <p className="text-base-content/55 text-sm">
+              Move all lines from a source check into a target check, useful
+              when combining tables.
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <select
+                className="select select-bordered select-sm"
+                value={sourceId}
+                onChange={(event) => setSourceId(event.target.value)}>
+                <option value="">Source order</option>
+                {openOrders.map((order) => (
+                  <option key={order.id} value={order.id}>
+                    {order.number}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select select-bordered select-sm"
+                value={targetId}
+                onChange={(event) => setTargetId(event.target.value)}>
+                <option value="">Target order</option>
+                {openOrders.map((order) => (
+                  <option key={order.id} value={order.id}>
+                    {order.number}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              className="btn btn-primary btn-sm mt-4"
+              disabled={!sourceId || !targetId}
+              onClick={() =>
+                run(() => pos.mergeOrders(sourceId, targetId), 'Checks merged.')
+              }>
+              Merge
+            </button>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Transfer table</h2>
+            <p className="text-base-content/55 text-sm">
+              Move a check to another free table while preserving kitchen
+              status.
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <select
+                className="select select-bordered select-sm"
+                value={transferOrderId}
+                onChange={(event) => setTransferOrderId(event.target.value)}>
+                <option value="">Order</option>
+                {openOrders
+                  .filter((order) => order.tableId)
+                  .map((order) => (
+                    <option key={order.id} value={order.id}>
+                      {order.number}
+                    </option>
+                  ))}
+              </select>
+              <select
+                className="select select-bordered select-sm"
+                value={transferTableId}
+                onChange={(event) => setTransferTableId(event.target.value)}>
+                <option value="">Destination table</option>
+                {data.tables
+                  .filter((table) => !table.activeOrderId)
+                  .map((table) => (
+                    <option key={table.id} value={table.id}>
+                      {table.label}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <button
+              className="btn btn-primary btn-sm mt-4"
+              disabled={!transferOrderId || !transferTableId}
+              onClick={() =>
+                run(
+                  () => pos.transferOrder(transferOrderId, transferTableId),
+                  'Order transferred.'
+                )
+              }>
+              Transfer
+            </button>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  function renderKitchenScreen() {
+    const items = openKitchenLines(data.orders);
+    const stations: KitchenStation[] = [
+      'hotKitchen',
+      'coldKitchen',
+      'bar',
+      'pass',
+    ];
+    return (
+      <div className="grid gap-5 xl:grid-cols-4">
+        {stations.map((station) => {
+          const stationItems = items.filter(
+            (item) => item.line.station === station
+          );
+          return (
+            <Card key={station}>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-black">{stationLabel(station)}</h2>
+                <span className="badge badge-neutral">
+                  {stationItems.length}
+                </span>
+              </div>
+              <div className="mt-4 space-y-3">
+                {stationItems.map(({ order, line }) => (
+                  <article
+                    key={line.id}
+                    className="border-base-300 rounded-xl border p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold">
+                          {line.quantity} × {line.name}
+                        </p>
+                        <p className="text-base-content/50 font-mono text-xs">
+                          {order.number} · {formatTime(order.openedAt)}
+                        </p>
+                      </div>
+                      <span
+                        className={cx(
+                          'badge badge-sm',
+                          lineBadgeClass(line.status)
+                        )}>
+                        {line.status}
+                      </span>
+                    </div>
+                    {line.note ? (
+                      <p className="text-base-content/60 mt-2 text-xs">
+                        Note: {line.note}
+                      </p>
+                    ) : null}
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        className="btn btn-primary btn-xs"
+                        disabled={
+                          !nextLineStatus(line.status) ||
+                          line.status === 'queued'
+                        }
+                        onClick={() =>
+                          run(() => pos.advanceLine(order.id, line.id))
+                        }>
+                        <PiCheck /> {nextLineStatus(line.status) ?? 'done'}
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-xs text-error"
+                        disabled={line.status !== 'sent'}
+                        onClick={() =>
+                          run(() => pos.cancelLine(order.id, line.id))
+                        }>
+                        Cancel
+                      </button>
+                    </div>
+                  </article>
+                ))}
+                {stationItems.length === 0 ? (
+                  <p className="text-base-content/45 py-8 text-center text-sm">
+                    No open production work
+                  </p>
+                ) : null}
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderInventoryScreen() {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      run(
+        () =>
+          pos.receiveStock(
+            inventoryIngredientId,
+            Number(inventoryQuantity),
+            Number(inventoryUnitCost),
+            inventoryNote
+          ),
+        'Stock received.'
+      );
+      setInventoryQuantity('');
+      setInventoryNote('');
+    };
+    return (
+      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+        <Card>
+          <h2 className="text-lg font-black">Ingredient stock</h2>
+          <div className="mt-4 overflow-x-auto">
+            <table className="table-sm table">
+              <thead>
+                <tr>
+                  <th>Ingredient</th>
+                  <th>Unit</th>
+                  <th className="text-right">On hand</th>
+                  <th className="text-right">Reorder</th>
+                  <th className="text-right">Unit cost</th>
+                  <th>Expiry</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.ingredients.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <div className="font-bold">{item.name}</div>
+                      <div className="text-base-content/45 font-mono text-xs">
+                        {item.sku}
+                      </div>
+                    </td>
+                    <td>{item.unit}</td>
+                    <td className="text-right font-mono">
+                      {item.onHand.toLocaleString('vi-VN')}
+                    </td>
+                    <td className="text-right font-mono">
+                      {item.reorderPoint.toLocaleString('vi-VN')}
+                    </td>
+                    <td className="text-right font-mono">
+                      {formatVnd(item.unitCost)}
+                    </td>
+                    <td>{item.expiryDate ?? '—'}</td>
+                    <td>
+                      {item.onHand <= item.reorderPoint ? (
+                        <span className="badge badge-warning badge-sm">
+                          low
+                        </span>
+                      ) : (
+                        <span className="badge badge-success badge-sm">ok</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        <div className="space-y-5">
+          <Card>
+            <h2 className="text-lg font-black">Receive stock</h2>
+            <form className="mt-4 space-y-3" onSubmit={submit}>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={inventoryIngredientId}
+                onChange={(event) =>
+                  setInventoryIngredientId(event.target.value)
+                }>
+                {data.ingredients.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input input-bordered input-sm w-full"
+                type="number"
+                min="0"
+                placeholder="Quantity"
+                value={inventoryQuantity}
+                onChange={(event) => setInventoryQuantity(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                type="number"
+                min="0"
+                placeholder="Unit cost"
+                value={inventoryUnitCost}
+                onChange={(event) => setInventoryUnitCost(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Supplier note"
+                value={inventoryNote}
+                onChange={(event) => setInventoryNote(event.target.value)}
+              />
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Receive
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Recent movements</h2>
+            <div className="mt-3 max-h-72 space-y-3 overflow-y-auto">
+              {data.stockMovements.slice(0, 12).map((movement) => {
+                const ingredient = data.ingredients.find(
+                  (item) => item.id === movement.ingredientId
+                );
+                return (
+                  <div key={movement.id} className="text-sm">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-bold">
+                        {ingredient?.name ?? movement.ingredientId}
+                      </span>
+                      <span className="font-mono">{movement.quantity}</span>
+                    </div>
+                    <p className="text-base-content/45 text-xs">
+                      {movement.type} · {movement.reference} ·{' '}
+                      {formatTime(movement.createdAt)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  function renderCustomersScreen() {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      run(
+        () =>
+          pos.createCustomer({
+            name: customerName,
+            phone: customerPhone,
+            note: customerNote,
+          }),
+        'Customer profile created.'
+      );
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomerNote('');
+    };
+
+    return (
+      <div className="grid gap-5 xl:grid-cols-[360px_1fr]">
+        <Card>
+          <h2 className="text-lg font-black">New customer</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Capture a profile once, then attach it at the register for loyalty
+            and recognition.
+          </p>
+          <form className="mt-4 space-y-3" onSubmit={submit}>
+            <input
+              className="input input-bordered input-sm w-full"
+              placeholder="Customer name"
+              value={customerName}
+              onChange={(event) => setCustomerName(event.target.value)}
+            />
+            <input
+              className="input input-bordered input-sm w-full"
+              placeholder="Phone"
+              value={customerPhone}
+              onChange={(event) => setCustomerPhone(event.target.value)}
+            />
+            <textarea
+              className="textarea textarea-bordered w-full"
+              placeholder="Preferences, allergy or delivery note"
+              value={customerNote}
+              onChange={(event) => setCustomerNote(event.target.value)}
+            />
+            <button className="btn btn-primary btn-sm w-full" type="submit">
+              Create customer
+            </button>
+          </form>
+        </Card>
+        <div className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {data.customers.map((customer) => (
+            <Card key={customer.id}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black">{customer.name}</h2>
+                  <p className="text-base-content/50 text-sm">
+                    {customer.phone || 'No phone recorded'}
+                  </p>
+                </div>
+                <span
+                  className={cx(
+                    'badge',
+                    customer.tier === 'vip'
+                      ? 'badge-warning'
+                      : customer.tier === 'regular'
+                        ? 'badge-info'
+                        : 'badge-neutral'
+                  )}>
+                  {customer.tier}
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                <div className="bg-base-200 rounded-xl p-3">
+                  <p className="font-mono text-lg font-black">
+                    {customer.points}
+                  </p>
+                  <p className="text-base-content/50 text-xs">points</p>
+                </div>
+                <div className="bg-base-200 rounded-xl p-3">
+                  <p className="font-mono text-lg font-black">
+                    {customer.visits}
+                  </p>
+                  <p className="text-base-content/50 text-xs">visits</p>
+                </div>
+                <div className="bg-base-200 rounded-xl p-3">
+                  <p className="font-mono text-lg font-black">
+                    {Math.round(customer.totalSpend / 1000)}k
+                  </p>
+                  <p className="text-base-content/50 text-xs">spend</p>
+                </div>
+              </div>
+              <div className="mt-4 text-sm">
+                <p className="text-base-content/50">Favorites</p>
+                <p>
+                  {customer.favoriteItemIds
+                    .map(
+                      (id) =>
+                        data.menuItems.find((item) => item.id === id)?.name
+                    )
+                    .filter(Boolean)
+                    .join(' · ') || 'Not enough history yet'}
+                </p>
+                <p className="text-base-content/50 mt-3">Note</p>
+                <p>{customer.note || '—'}</p>
+              </div>
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function renderReservationsScreen() {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      run(
+        () =>
+          pos.createReservation({
+            customerName: reservationCustomerName,
+            phone: reservationPhone,
+            partySize: Number(reservationPartySize),
+            startsAt: new Date(reservationStartsAt).toISOString(),
+            tableId: reservationTableId || undefined,
+            note: reservationNote,
+          }),
+        'Reservation created.'
+      );
+      setReservationCustomerName('');
+      setReservationPhone('');
+      setReservationNote('');
+    };
+    return (
+      <div className="grid gap-5 xl:grid-cols-[380px_1fr]">
+        <Card>
+          <h2 className="text-lg font-black">New reservation</h2>
+          <form className="mt-4 space-y-3" onSubmit={submit}>
+            <input
+              className="input input-bordered input-sm w-full"
+              placeholder="Customer name"
+              value={reservationCustomerName}
+              onChange={(event) =>
+                setReservationCustomerName(event.target.value)
+              }
+            />
+            <input
+              className="input input-bordered input-sm w-full"
+              placeholder="Phone"
+              value={reservationPhone}
+              onChange={(event) => setReservationPhone(event.target.value)}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                className="input input-bordered input-sm"
+                type="number"
+                min="1"
+                value={reservationPartySize}
+                onChange={(event) =>
+                  setReservationPartySize(event.target.value)
+                }
+              />
+              <input
+                className="input input-bordered input-sm"
+                type="datetime-local"
+                value={reservationStartsAt}
+                onChange={(event) => setReservationStartsAt(event.target.value)}
+              />
+            </div>
+            <select
+              className="select select-bordered select-sm w-full"
+              value={reservationTableId}
+              onChange={(event) => setReservationTableId(event.target.value)}>
+              <option value="">Assign table later</option>
+              {data.tables
+                .filter((table) => !table.activeOrderId)
+                .map((table) => (
+                  <option key={table.id} value={table.id}>
+                    {table.label} · {table.capacity} seats
+                  </option>
+                ))}
+            </select>
+            <textarea
+              className="textarea textarea-bordered w-full"
+              placeholder="Occasion, seating or dietary note"
+              value={reservationNote}
+              onChange={(event) => setReservationNote(event.target.value)}
+            />
+            <button className="btn btn-primary btn-sm w-full" type="submit">
+              Create reservation
+            </button>
+          </form>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Bookings</h2>
+          <div className="mt-4 overflow-x-auto">
+            <table className="table-sm table">
+              <thead>
+                <tr>
+                  <th>Guest</th>
+                  <th>Time</th>
+                  <th>Party</th>
+                  <th>Table</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.reservations.map((reservation) => (
+                  <tr key={reservation.id}>
+                    <td>
+                      <div className="font-bold">
+                        {reservation.customerName}
+                      </div>
+                      <div className="text-base-content/45 text-xs">
+                        {reservation.phone}
+                      </div>
+                    </td>
+                    <td>{formatTime(reservation.startsAt)}</td>
+                    <td>{reservation.partySize}</td>
+                    <td>
+                      {data.tables.find(
+                        (table) => table.id === reservation.tableId
+                      )?.label ?? '—'}
+                    </td>
+                    <td>
+                      <span className="badge badge-sm badge-outline">
+                        {reservation.status}
+                      </span>
+                    </td>
+                    <td className="space-x-1 text-right">
+                      {reservation.status === 'booked' ? (
+                        <>
+                          <button
+                            className="btn btn-primary btn-xs"
+                            onClick={() =>
+                              run(() => {
+                                const id = pos.seatReservation(reservation.id);
+                                setSelectedOrderId(id);
+                              }, 'Reservation seated.')
+                            }>
+                            Seat
+                          </button>
+                          <button
+                            className="btn btn-ghost btn-xs text-error"
+                            onClick={() =>
+                              run(
+                                () => pos.cancelReservation(reservation.id),
+                                'Reservation cancelled.'
+                              )
+                            }>
+                            Cancel
+                          </button>
+                        </>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  function renderReportsScreen() {
+    const shift = currentShift ? shiftMetrics(data.orders, currentShift) : null;
+    const channels = salesByChannel(data.orders);
+    const categories = salesByCategory(data.orders, data.menuItems);
+    const topItems = topMenuItems(data.orders);
+    const payments = paymentTotals(
+      data.orders.filter((order) => order.status === 'completed')
+    );
+    return (
+      <div className="space-y-5">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <MetricCard
+            label="Net sales"
+            value={formatVnd(shift?.netSales ?? completedRevenue)}
+            detail={shift ? 'Current open shift' : 'All completed orders'}
+          />
+          <MetricCard
+            label="Average ticket"
+            value={formatVnd(shift?.averageTicket ?? 0)}
+            detail="Completed orders in current shift"
+          />
+          <MetricCard
+            label="Cash expected"
+            value={formatVnd(shift?.expectedCash ?? 0)}
+            detail="Opening cash plus cash payments"
+          />
+          <MetricCard
+            label="Orders"
+            value={String(shift?.orderCount ?? 0)}
+            detail="Completed in current shift"
+          />
+        </div>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <Card>
+            <h2 className="text-lg font-black">Sales by channel</h2>
+            <div className="mt-4 space-y-3">
+              {channels.map((row) => (
+                <div
+                  key={row.channel}
+                  className="flex items-center justify-between text-sm">
+                  <span>
+                    {CHANNEL_LABELS[row.channel]} · {row.count}
+                  </span>
+                  <span className="font-mono font-bold">
+                    {formatVnd(row.total)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <h2 className="mt-6 text-lg font-black">Payments</h2>
+            <div className="mt-4 space-y-3">
+              {(Object.entries(payments) as Array<[PaymentMethod, number]>).map(
+                ([method, amount]) => (
+                  <div
+                    key={method}
+                    className="flex items-center justify-between text-sm">
+                    <span>{paymentLabel(method)}</span>
+                    <span className="font-mono font-bold">
+                      {formatVnd(amount)}
+                    </span>
+                  </div>
+                )
+              )}
+            </div>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Category mix</h2>
+            <div className="mt-4 space-y-3">
+              {categories.map((row) => (
+                <div key={row.categoryId}>
+                  <div className="flex justify-between text-sm">
+                    <span>
+                      {
+                        data.categories.find(
+                          (category) => category.id === row.categoryId
+                        )?.name
+                      }
+                    </span>
+                    <span className="font-mono">{formatVnd(row.total)}</span>
+                  </div>
+                  <progress
+                    className="progress progress-neutral mt-1 w-full"
+                    value={row.total}
+                    max={Math.max(...categories.map((item) => item.total), 1)}
+                  />
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Top items</h2>
+            <div className="mt-4 space-y-3">
+              {topItems.slice(0, 8).map((item, index) => (
+                <div
+                  key={item.name}
+                  className="flex items-center justify-between gap-3 text-sm">
+                  <span>
+                    <span className="text-base-content/40 mr-2 font-mono">
+                      {index + 1}
+                    </span>
+                    {item.name}
+                  </span>
+                  <span className="font-mono">{item.quantity}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card>
+            <h2 className="text-lg font-black">Open shift</h2>
+            <form
+              className="mt-4 grid gap-3 sm:grid-cols-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(
+                  () => pos.openShift(cashier, Number(openingCash)),
+                  'Shift opened.'
+                );
+              }}>
+              <input
+                className="input input-bordered input-sm"
+                placeholder="Cashier"
+                value={cashier}
+                onChange={(event) => setCashier(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm"
+                type="number"
+                min="0"
+                value={openingCash}
+                onChange={(event) => setOpeningCash(event.target.value)}
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                type="submit"
+                disabled={Boolean(currentShift)}>
+                Open
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Close shift</h2>
+            <form
+              className="mt-4 grid gap-3 sm:grid-cols-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (currentShift)
+                  run(
+                    () => pos.closeShift(currentShift.id, Number(closingCash)),
+                    'Shift closed.'
+                  );
+              }}>
+              <input
+                className="input input-bordered input-sm sm:col-span-2"
+                type="number"
+                min="0"
+                placeholder="Counted closing cash"
+                value={closingCash}
+                onChange={(event) => setClosingCash(event.target.value)}
+              />
+              <button
+                className="btn btn-outline btn-sm"
+                type="submit"
+                disabled={!currentShift}>
+                Close
+              </button>
+            </form>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  function renderSettingsScreen() {
+    return (
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <h2 className="text-lg font-black">Restaurant profile</h2>
+          <dl className="mt-4 space-y-3 text-sm">
+            <div className="flex justify-between gap-4">
+              <dt className="text-base-content/50">Name</dt>
+              <dd className="text-right font-bold">{data.restaurant.name}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-base-content/50">Address</dt>
+              <dd className="text-right">{data.restaurant.address}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-base-content/50">Phone</dt>
+              <dd>{data.restaurant.phone}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-base-content/50">Currency</dt>
+              <dd className="font-mono">{data.restaurant.currency}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-base-content/50">Service charge</dt>
+              <dd>{Math.round(data.restaurant.serviceChargeRate * 100)}%</dd>
+            </div>
+          </dl>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Workspace data</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Export a portable JSON workspace, import a backup, or reset the
+            demo. Data stays in localStorage unless exported.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button className="btn btn-outline btn-sm" onClick={exportFile}>
+              <PiDownloadSimple /> Export JSON
+            </button>
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => fileInputRef.current?.click()}>
+              <PiUploadSimple /> Import JSON
+            </button>
+            <button
+              className="btn btn-error btn-outline btn-sm"
+              onClick={() =>
+                run(() => pos.resetWorkspace(), 'Demo workspace reset.')
+              }>
+              <PiArrowCounterClockwise /> Reset demo
+            </button>
+          </div>
+          <div className="alert alert-warning mt-5 text-sm">
+            <PiWarningCircle />
+            <span>
+              Approved or paid operational records should be corrected with new
+              records rather than edited in place.
+            </span>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  const moduleMeta: Record<ModuleId, { title: string; description: string }> = {
+    dashboard: {
+      title: 'Operations overview',
+      description:
+        'Real-time sales, service, kitchen and inventory signals for the current restaurant workspace.',
+    },
+    pos: {
+      title: 'Register',
+      description:
+        'Create orders, configure menu items, send production work and close payments.',
+    },
+    tables: {
+      title: 'Tables & floor',
+      description:
+        'Seat parties, open checks, transfer tables and merge checks without losing kitchen state.',
+    },
+    kitchen: {
+      title: 'Kitchen display',
+      description:
+        'Station-level production queues for hot kitchen, cold kitchen, bar and pass.',
+    },
+    inventory: {
+      title: 'Inventory',
+      description:
+        'Ingredient stock, recipe-driven usage, receiving and reorder alerts.',
+    },
+    customers: {
+      title: 'Customers',
+      description:
+        'Customer profiles, visit history, spend, tiers, favorites and loyalty points.',
+    },
+    reservations: {
+      title: 'Reservations',
+      description:
+        'Book tables, capture occasion notes and seat guests directly into service.',
+    },
+    reports: {
+      title: 'Reports & shifts',
+      description:
+        'Channel mix, item performance, payment totals and transparent shift reconciliation.',
+    },
+    settings: {
+      title: 'Settings & data',
+      description:
+        'Restaurant profile and portable local-first workspace controls.',
+    },
+  };
+
+  const content =
+    activeModule === 'dashboard'
+      ? renderDashboardScreen()
+      : activeModule === 'pos'
+        ? renderRegisterScreen()
+        : activeModule === 'tables'
+          ? renderTablesScreen()
+          : activeModule === 'kitchen'
+            ? renderKitchenScreen()
+            : activeModule === 'inventory'
+              ? renderInventoryScreen()
+              : activeModule === 'customers'
+                ? renderCustomersScreen()
+                : activeModule === 'reservations'
+                  ? renderReservationsScreen()
+                  : activeModule === 'reports'
+                    ? renderReportsScreen()
+                    : renderSettingsScreen();
+
+  if (!pos.hydrated) {
+    return (
+      <div className="grid min-h-dvh place-items-center">
+        <span className="loading loading-spinner loading-lg" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-base-100 flex h-dvh overflow-hidden">
+      <aside className="border-base-300 bg-base-200 hidden w-72 shrink-0 flex-col border-r lg:flex">
+        <div className="border-base-300 flex h-16 items-center gap-3 border-b px-5">
+          <span className="bg-neutral text-neutral-content grid size-10 place-items-center rounded-xl">
+            <PiStorefront className="size-6" />
+          </span>
+          <div>
+            <p className="leading-none font-black">Open POS</p>
+            <p className="text-base-content/45 mt-1 text-xs">
+              local-first F&B operations
+            </p>
+          </div>
+        </div>
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {MODULES.map((module) => (
+            <button
+              key={module.id}
+              className={cx(
+                'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition',
+                activeModule === module.id
+                  ? 'bg-neutral text-neutral-content'
+                  : 'text-base-content/65 hover:bg-base-100 hover:text-base-content'
+              )}
+              onClick={() => setActiveModule(module.id)}>
+              <module.icon className="size-5" />
+              {module.label}
+              {module.id === 'kitchen' ? (
+                <span className="badge badge-sm ml-auto">
+                  {openKitchenLines(data.orders).length}
+                </span>
+              ) : null}
+              {module.id === 'inventory' && lowStock.length > 0 ? (
+                <span className="badge badge-warning badge-sm ml-auto">
+                  {lowStock.length}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="border-base-300 flex h-16 shrink-0 items-center gap-3 border-b px-4">
+          <button
+            className="btn btn-ghost btn-sm btn-square lg:hidden"
+            aria-label="Toggle navigation"
+            onClick={() => setMobileNavOpen((open) => !open)}>
+            <PiCaretLeft />
+          </button>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-black">
+              {data.restaurant.name}
+            </p>
+            <p className="text-base-content/45 font-mono text-xs">
+              {data.restaurant.phone} · offline-ready
+            </p>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {currentShift ? (
+              <span className="badge badge-success hidden sm:inline-flex">
+                {currentShift.label} open
+              </span>
+            ) : (
+              <span className="badge badge-warning hidden sm:inline-flex">
+                no open shift
+              </span>
+            )}
+            <button
+              className="btn btn-ghost btn-sm btn-square"
+              aria-label="Toggle theme"
+              onClick={() => changeTheme(theme === 'light' ? 'dark' : 'light')}>
+              {theme === 'light' ? <PiMoon /> : <PiSun />}
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => setActiveModule('pos')}>
+              <PiPlus /> New sale
+            </button>
+          </div>
+        </header>
+        {notice ? (
+          <div
+            className={cx(
+              'alert mx-4 mt-4 text-sm md:mx-6',
+              notice.kind === 'error' ? 'alert-error' : 'alert-success'
+            )}>
+            <span>{notice.text}</span>
+            <button
+              className="btn btn-ghost btn-xs"
+              onClick={() => setNotice(null)}>
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
+          <ModuleHeader
+            title={moduleMeta[activeModule].title}
+            description={moduleMeta[activeModule].description}
+          />
+          {content}
+        </div>
+      </main>
+      {mobileNavOpen ? (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <button
+            className="absolute inset-0 bg-black/35"
+            aria-label="Close navigation"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <nav className="bg-base-100 border-base-300 relative h-full w-72 border-r p-3 shadow-2xl">
+            <div className="mb-3 flex items-center gap-3 px-2 py-2">
+              <span className="bg-neutral text-neutral-content grid size-9 place-items-center rounded-xl">
+                <PiStorefront className="size-5" />
+              </span>
+              <span className="font-black">Open POS</span>
+            </div>
+            {MODULES.map((module) => (
+              <button
+                key={module.id}
+                className={cx(
+                  'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold',
+                  activeModule === module.id
+                    ? 'bg-neutral text-neutral-content'
+                    : 'text-base-content/65 hover:bg-base-200'
+                )}
+                onClick={() => {
+                  setActiveModule(module.id);
+                  setMobileNavOpen(false);
+                }}>
+                <module.icon className="size-5" />
+                {module.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      ) : null}
+      {customizingItem ? (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <button
+            className="absolute inset-0 bg-black/35"
+            aria-label="Close item customizer"
+            onClick={() => setCustomizingItemId(null)}
+          />
+          <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-xl overflow-y-auto border shadow-2xl">
+            <div className="card-body">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-black">{customizingItem.name}</h2>
+                  <p className="text-base-content/50 text-sm">
+                    {formatVnd(customizingItem.price)} ·{' '}
+                    {stationLabel(customizingItem.station)}
+                  </p>
+                </div>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setCustomizingItemId(null)}>
+                  Close
+                </button>
+              </div>
+              <label className="form-control mt-2">
+                <span className="label-text mb-1 text-xs font-bold">
+                  Quantity
+                </span>
+                <input
+                  className="input input-bordered input-sm w-28"
+                  type="number"
+                  min="1"
+                  value={customQuantity}
+                  onChange={(event) => setCustomQuantity(event.target.value)}
+                />
+              </label>
+              {data.modifierGroups
+                .filter((group) =>
+                  customizingItem.modifierGroupIds.includes(group.id)
+                )
+                .map((group) => (
+                  <div key={group.id} className="mt-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold">{group.name}</h3>
+                      <span className="text-base-content/45 text-xs">
+                        {group.minSelections}–{group.maxSelections} selections
+                      </span>
+                    </div>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      {group.options.map((option) => {
+                        const active = customModifierIds.includes(option.id);
+                        return (
+                          <button
+                            key={option.id}
+                            className={cx(
+                              'btn btn-sm justify-between font-normal',
+                              active ? 'btn-neutral' : 'btn-outline'
+                            )}
+                            onClick={() =>
+                              toggleCustomModifier(group, option.id)
+                            }>
+                            <span>{option.name}</span>
+                            <span className="font-mono">
+                              {option.priceDelta > 0
+                                ? `+${formatVnd(option.priceDelta)}`
+                                : 'included'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              <label className="form-control mt-4">
+                <span className="label-text mb-1 text-xs font-bold">
+                  Kitchen or service note
+                </span>
+                <textarea
+                  className="textarea textarea-bordered"
+                  placeholder="Less ice, allergy, serve after mains..."
+                  value={customNote}
+                  onChange={(event) => setCustomNote(event.target.value)}
+                />
+              </label>
+              <button
+                className="btn btn-primary mt-5"
+                disabled={!selectedOrder}
+                onClick={addCustomizedLine}>
+                Add to check
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json"
+        className="hidden"
+        onChange={importFile}
+      />
+    </div>
+  );
+}

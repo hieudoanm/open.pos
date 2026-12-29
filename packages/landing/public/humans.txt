@@ -1,0 +1,7 @@
+/* TEAM */
+Developer: Hieu Doan
+Site: https://hieudoanm.github.io
+
+/* SITE */
+Name: Open POS
+License: MIT

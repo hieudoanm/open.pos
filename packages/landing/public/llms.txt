@@ -1,0 +1,5 @@
+# open.pos
+
+Clean-room, local-first restaurant point-of-sale software covering register operations, table service, modifiers, kitchen display routing, recipe inventory, customer loyalty, reservations, online-order channels, payment reconciliation and shift reporting.
+
+Open POS is informed by public market research into Vietnamese F&B operations but does not copy proprietary source code, text, artwork, icons, layouts or trade dress.

@@ -1,0 +1,851 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+
+import {
+  applyIngredientUsage,
+  calculateOrderTotals,
+  canCancelLine,
+  deriveOrderStatus,
+  isWorkspaceData,
+  loyaltyPointsForTotal,
+  makeId,
+  nextLineStatus,
+  stockShortages,
+  usageMovements,
+  validateOrder,
+} from './pos';
+import { createSeedWorkspace } from './seed';
+import type {
+  Customer,
+  LineStatus,
+  ModifierOption,
+  Order,
+  OrderChannel,
+  Payment,
+  PaymentMethod,
+  Reservation,
+  StockMovement,
+  WorkspaceData,
+} from './types';
+
+const STORAGE_KEY = 'open-pos.workspace.v1';
+
+export interface CreateOrderInput {
+  channel: OrderChannel;
+  tableId?: string;
+  customerId?: string;
+  source?: string;
+}
+
+export interface CloseOrderInput {
+  discountAmount: number;
+  payments: Array<{ method: PaymentMethod; amount: number }>;
+}
+
+export interface PosState {
+  hydrated: boolean;
+  data: WorkspaceData;
+  createOrder: (input: CreateOrderInput) => string;
+  addLine: (
+    orderId: string,
+    menuItemId: string,
+    quantity: number,
+    modifierIds?: string[],
+    note?: string
+  ) => void;
+  updateLineQuantity: (
+    orderId: string,
+    lineId: string,
+    quantity: number
+  ) => void;
+  removeLine: (orderId: string, lineId: string) => void;
+  sendOrder: (orderId: string) => void;
+  advanceLine: (orderId: string, lineId: string) => void;
+  cancelLine: (orderId: string, lineId: string) => void;
+  closeOrder: (orderId: string, input: CloseOrderInput) => void;
+  cancelOrder: (orderId: string) => void;
+  mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
+  transferOrder: (orderId: string, tableId: string) => void;
+  openShift: (cashier: string, openingCash: number) => void;
+  closeShift: (shiftId: string, closingCash: number) => void;
+  receiveStock: (
+    ingredientId: string,
+    quantity: number,
+    unitCost: number,
+    note: string
+  ) => void;
+  createCustomer: (input: {
+    name: string;
+    phone: string;
+    note: string;
+  }) => string;
+  createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
+  seatReservation: (reservationId: string) => string;
+  cancelReservation: (reservationId: string) => void;
+  exportWorkspace: () => string;
+  importWorkspace: (json: string) => void;
+  resetWorkspace: () => void;
+}
+
+function parseWorkspace(json: string): WorkspaceData {
+  const value: unknown = JSON.parse(json);
+  if (!isWorkspaceData(value)) {
+    throw new Error('This file is not a valid Open POS workspace export.');
+  }
+  return value;
+}
+
+function activeOrder(order: Order): boolean {
+  return order.status !== 'completed' && order.status !== 'cancelled';
+}
+
+function findOrder(data: WorkspaceData, orderId: string): Order {
+  const order = data.orders.find((candidate) => candidate.id === orderId);
+  if (!order) throw new Error('Order not found.');
+  return order;
+}
+
+function requireActiveOrder(data: WorkspaceData, orderId: string): Order {
+  const order = findOrder(data, orderId);
+  if (!activeOrder(order))
+    throw new Error(`${order.number} is already closed.`);
+  return order;
+}
+
+function modifierOptions(
+  data: WorkspaceData,
+  menuItemId: string,
+  modifierIds: string[]
+): ModifierOption[] {
+  const item = data.menuItems.find((candidate) => candidate.id === menuItemId);
+  if (!item) throw new Error('Menu item not found.');
+  const groups = data.modifierGroups.filter((group) =>
+    item.modifierGroupIds.includes(group.id)
+  );
+  const allOptions = groups.flatMap((group) =>
+    group.options.map((option) => ({ ...option, groupId: group.id }))
+  );
+  const selected = modifierIds.map((id) => {
+    const option = allOptions.find((candidate) => candidate.id === id);
+    if (!option)
+      throw new Error(`Modifier ${id} is not available for ${item.name}.`);
+    return option;
+  });
+  for (const group of groups) {
+    const count = selected.filter(
+      (option) => option.groupId === group.id
+    ).length;
+    if (count < group.minSelections || count > group.maxSelections) {
+      throw new Error(
+        `${group.name} requires ${group.minSelections} to ${group.maxSelections} selection(s).`
+      );
+    }
+  }
+  return selected.map(({ id, name, priceDelta }) => ({ id, name, priceDelta }));
+}
+
+function syncTables(data: WorkspaceData): WorkspaceData['tables'] {
+  return data.tables.map((table) => {
+    const order = data.orders.find(
+      (candidate) =>
+        candidate.id === table.activeOrderId && activeOrder(candidate)
+    );
+    if (!order) {
+      return {
+        ...table,
+        activeOrderId: undefined,
+        status: table.status === 'cleaning' ? 'cleaning' : 'available',
+      };
+    }
+    return {
+      ...table,
+      status:
+        order.status === 'ready' || order.status === 'served'
+          ? 'billed'
+          : 'ordering',
+    };
+  });
+}
+
+function nextOrderNumber(data: WorkspaceData): string {
+  const numeric = data.orders
+    .map((order) => Number(order.number.replace(/\D/g, '')))
+    .filter((value) => Number.isFinite(value));
+  return `POS-${String(Math.max(1025, ...numeric) + 1).padStart(4, '0')}`;
+}
+
+export function usePos(): PosState {
+  const [hydrated, setHydrated] = useState(false);
+  const [data, setData] = useState<WorkspaceData>(() => createSeedWorkspace());
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const stored = window.localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        try {
+          setData(parseWorkspace(stored));
+        } catch {
+          window.localStorage.removeItem(STORAGE_KEY);
+        }
+      }
+      setHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }, [data, hydrated]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      try {
+        setData(parseWorkspace(event.newValue));
+      } catch {}
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const createOrder = useCallback(
+    (input: CreateOrderInput) => {
+      if (input.channel === 'dineIn' && !input.tableId) {
+        throw new Error('Dine-in orders require a table.');
+      }
+      const table = data.tables.find(
+        (candidate) => candidate.id === input.tableId
+      );
+      if (input.tableId && !table) throw new Error('Table not found.');
+      if (table?.activeOrderId) {
+        const existing = data.orders.find(
+          (order) => order.id === table.activeOrderId
+        );
+        if (existing && activeOrder(existing)) {
+          throw new Error(`${table.label} already has an active order.`);
+        }
+      }
+      const id = makeId('order');
+      const order: Order = {
+        id,
+        number: nextOrderNumber(data),
+        channel: input.channel,
+        tableId: input.tableId,
+        customerId: input.customerId,
+        status: 'open',
+        lines: [],
+        discountAmount: 0,
+        serviceChargeRate:
+          input.channel === 'dineIn' ? data.restaurant.serviceChargeRate : 0,
+        payments: [],
+        openedAt: new Date().toISOString(),
+        source: input.source,
+      };
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: [order, ...current.orders],
+          tables: current.tables.map((candidate) =>
+            candidate.id === input.tableId
+              ? { ...candidate, status: 'seated' as const, activeOrderId: id }
+              : candidate
+          ),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+      return id;
+    },
+    [data]
+  );
+
+  const addLine = useCallback(
+    (
+      orderId: string,
+      menuItemId: string,
+      quantity: number,
+      modifierIds: string[] = [],
+      note = ''
+    ) => {
+      const order = requireActiveOrder(data, orderId);
+      const item = data.menuItems.find(
+        (candidate) => candidate.id === menuItemId
+      );
+      if (!item) throw new Error('Menu item not found.');
+      if (!item.active) throw new Error(`${item.name} is inactive.`);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error('Quantity must be positive.');
+      }
+      const modifiers = modifierOptions(data, menuItemId, modifierIds);
+      const line = {
+        id: makeId('line'),
+        menuItemId,
+        name: item.name,
+        station: item.station,
+        quantity,
+        unitPrice: item.price,
+        vatRate: item.vatRate,
+        modifiers,
+        note,
+        status: 'queued' as const,
+      };
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === order.id
+            ? { ...candidate, lines: [...candidate.lines, line] }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const updateLineQuantity = useCallback(
+    (orderId: string, lineId: string, quantity: number) => {
+      const order = requireActiveOrder(data, orderId);
+      const line = order.lines.find((candidate) => candidate.id === lineId);
+      if (!line) throw new Error('Order line not found.');
+      if (line.status !== 'queued') {
+        throw new Error(
+          'Only queued items can be changed. Add a correction line instead.'
+        );
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error('Quantity must be positive.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? {
+                ...candidate,
+                lines: candidate.lines.map((item) =>
+                  item.id === lineId ? { ...item, quantity } : item
+                ),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const removeLine = useCallback(
+    (orderId: string, lineId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      const line = order.lines.find((candidate) => candidate.id === lineId);
+      if (!line) throw new Error('Order line not found.');
+      if (!canCancelLine(line.status)) {
+        throw new Error('Kitchen has already started this item.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? {
+                ...candidate,
+                lines: candidate.lines.filter((item) => item.id !== lineId),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const sendOrder = useCallback(
+    (orderId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      if (!order.lines.some((line) => line.status === 'queued')) {
+        throw new Error('There are no queued items to send.');
+      }
+      const errors = validateOrder(order, data.menuItems);
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) => {
+            if (candidate.id !== orderId) return candidate;
+            const moved = {
+              ...candidate,
+              lines: candidate.lines.map((line) =>
+                line.status === 'queued'
+                  ? { ...line, status: 'sent' as LineStatus }
+                  : line
+              ),
+            };
+            return { ...moved, status: deriveOrderStatus(moved) };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const advanceLine = useCallback(
+    (orderId: string, lineId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      const line = order.lines.find((candidate) => candidate.id === lineId);
+      if (!line) throw new Error('Order line not found.');
+      const nextStatus = nextLineStatus(line.status);
+      if (!nextStatus) throw new Error('This item cannot move forward.');
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) => {
+            if (candidate.id !== orderId) return candidate;
+            const moved = {
+              ...candidate,
+              lines: candidate.lines.map((item) =>
+                item.id === lineId ? { ...item, status: nextStatus } : item
+              ),
+            };
+            return { ...moved, status: deriveOrderStatus(moved) };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const cancelLine = useCallback(
+    (orderId: string, lineId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      const line = order.lines.find((candidate) => candidate.id === lineId);
+      if (!line) throw new Error('Order line not found.');
+      if (!canCancelLine(line.status)) {
+        throw new Error('Only queued or sent items can be cancelled.');
+      }
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) => {
+            if (candidate.id !== orderId) return candidate;
+            const moved = {
+              ...candidate,
+              lines: candidate.lines.map((item) =>
+                item.id === lineId
+                  ? { ...item, status: 'cancelled' as const }
+                  : item
+              ),
+            };
+            return { ...moved, status: deriveOrderStatus(moved) };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const closeOrder = useCallback(
+    (orderId: string, input: CloseOrderInput) => {
+      const order = requireActiveOrder(data, orderId);
+      const errors = validateOrder(
+        { ...order, discountAmount: input.discountAmount },
+        data.menuItems
+      );
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const unresolved = order.lines.filter((line) =>
+        ['queued', 'sent', 'preparing', 'ready'].includes(line.status)
+      );
+      if (unresolved.length > 0) {
+        throw new Error(
+          'Send, prepare, serve or cancel every item before payment.'
+        );
+      }
+      const payments: Payment[] = input.payments
+        .filter((payment) => payment.amount > 0)
+        .map((payment) => ({
+          id: makeId('pay'),
+          method: payment.method,
+          amount: payment.amount,
+          tenderedAt: new Date().toISOString(),
+        }));
+      if (payments.length === 0) throw new Error('Add at least one payment.');
+      const candidate: Order = {
+        ...order,
+        discountAmount: input.discountAmount,
+        payments,
+      };
+      const totals = calculateOrderTotals(candidate);
+      if (totals.paid < totals.total) {
+        throw new Error(
+          `Payment is short by ${(totals.total - totals.paid).toLocaleString('vi-VN')} ₫.`
+        );
+      }
+      const shortages = stockShortages(
+        data.ingredients,
+        candidate,
+        data.menuItems
+      );
+      if (shortages.length > 0) {
+        const names = shortages
+          .map((shortage) => {
+            const ingredient = data.ingredients.find(
+              (item) => item.id === shortage.ingredientId
+            );
+            return `${ingredient?.name ?? shortage.ingredientId} (${shortage.available}/${shortage.required})`;
+          })
+          .join(', ');
+        throw new Error(`Insufficient stock: ${names}.`);
+      }
+      const closedAt = new Date().toISOString();
+      const completed: Order = {
+        ...candidate,
+        status: 'completed',
+        closedAt,
+      };
+      setData((current) => {
+        const movements = usageMovements(
+          completed,
+          current.menuItems,
+          closedAt
+        );
+        const next: WorkspaceData = {
+          ...current,
+          ingredients: applyIngredientUsage(
+            current.ingredients,
+            completed,
+            current.menuItems
+          ),
+          stockMovements: [...movements, ...current.stockMovements],
+          orders: current.orders.map((item) =>
+            item.id === orderId ? completed : item
+          ),
+          customers: current.customers.map((customer): Customer => {
+            if (customer.id !== completed.customerId) return customer;
+            const totalSpend = customer.totalSpend + totals.total;
+            return {
+              ...customer,
+              visits: customer.visits + 1,
+              totalSpend,
+              points: customer.points + loyaltyPointsForTotal(totals.total),
+              tier:
+                totalSpend >= 3_000_000
+                  ? 'vip'
+                  : totalSpend >= 1_000_000
+                    ? 'regular'
+                    : 'new',
+            };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const cancelOrder = useCallback(
+    (orderId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      const started = order.lines.some((line) =>
+        ['preparing', 'ready', 'served'].includes(line.status)
+      );
+      if (started) {
+        throw new Error(
+          'Kitchen has already started this order; cancel individual lines instead.'
+        );
+      }
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) =>
+            candidate.id === orderId
+              ? {
+                  ...candidate,
+                  status: 'cancelled' as const,
+                  closedAt: new Date().toISOString(),
+                  lines: candidate.lines.map((line) =>
+                    line.status === 'cancelled'
+                      ? line
+                      : { ...line, status: 'cancelled' as const }
+                  ),
+                }
+              : candidate
+          ),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const mergeOrders = useCallback(
+    (sourceOrderId: string, targetOrderId: string) => {
+      const source = requireActiveOrder(data, sourceOrderId);
+      const target = requireActiveOrder(data, targetOrderId);
+      if (source.id === target.id)
+        throw new Error('Choose two different orders.');
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) => {
+            if (candidate.id === source.id) {
+              return {
+                ...candidate,
+                status: 'cancelled' as const,
+                closedAt: new Date().toISOString(),
+                note: undefined,
+              };
+            }
+            if (candidate.id === target.id) {
+              const merged = {
+                ...candidate,
+                lines: [...candidate.lines, ...source.lines],
+              };
+              return { ...merged, status: deriveOrderStatus(merged) };
+            }
+            return candidate;
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const transferOrder = useCallback(
+    (orderId: string, tableId: string) => {
+      requireActiveOrder(data, orderId);
+      const table = data.tables.find((candidate) => candidate.id === tableId);
+      if (!table) throw new Error('Table not found.');
+      if (table.activeOrderId && table.activeOrderId !== orderId) {
+        throw new Error(`${table.label} is occupied.`);
+      }
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) =>
+            candidate.id === orderId ? { ...candidate, tableId } : candidate
+          ),
+          tables: current.tables.map((candidate) => {
+            if (candidate.id === tableId)
+              return { ...candidate, activeOrderId: orderId };
+            if (candidate.activeOrderId === orderId) {
+              return { ...candidate, activeOrderId: undefined };
+            }
+            return candidate;
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
+  const openShift = useCallback(
+    (cashier: string, openingCash: number) => {
+      if (!cashier.trim()) throw new Error('Cashier name is required.');
+      if (openingCash < 0) throw new Error('Opening cash cannot be negative.');
+      if (data.shifts.some((shift) => shift.status === 'open')) {
+        throw new Error('Close the current shift before opening another.');
+      }
+      const shift = {
+        id: makeId('shift'),
+        label: `Shift ${data.shifts.length + 1}`,
+        cashier: cashier.trim(),
+        openedAt: new Date().toISOString(),
+        openingCash,
+        status: 'open' as const,
+      };
+      setData((current) => ({
+        ...current,
+        shifts: [shift, ...current.shifts],
+      }));
+    },
+    [data.shifts]
+  );
+
+  const closeShift = useCallback(
+    (shiftId: string, closingCash: number) => {
+      const shift = data.shifts.find((candidate) => candidate.id === shiftId);
+      if (!shift) throw new Error('Shift not found.');
+      if (shift.status !== 'open') throw new Error('Shift is already closed.');
+      if (closingCash < 0) throw new Error('Closing cash cannot be negative.');
+      setData((current) => ({
+        ...current,
+        shifts: current.shifts.map((candidate) =>
+          candidate.id === shiftId
+            ? {
+                ...candidate,
+                status: 'closed' as const,
+                closingCash,
+                closedAt: new Date().toISOString(),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data.shifts]
+  );
+
+  const receiveStock = useCallback(
+    (
+      ingredientId: string,
+      quantity: number,
+      unitCost: number,
+      note: string
+    ) => {
+      if (
+        !data.ingredients.some((ingredient) => ingredient.id === ingredientId)
+      ) {
+        throw new Error('Ingredient not found.');
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error('Received quantity must be positive.');
+      }
+      if (unitCost < 0) throw new Error('Unit cost cannot be negative.');
+      const movement: StockMovement = {
+        id: makeId('move'),
+        ingredientId,
+        type: 'purchase',
+        quantity,
+        unitCost,
+        reference: `GRN-${Date.now().toString(36).toUpperCase()}`,
+        note,
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((ingredient) =>
+          ingredient.id === ingredientId
+            ? { ...ingredient, onHand: ingredient.onHand + quantity, unitCost }
+            : ingredient
+        ),
+        stockMovements: [movement, ...current.stockMovements],
+      }));
+    },
+    [data.ingredients]
+  );
+
+  const createCustomer = useCallback(
+    (input: { name: string; phone: string; note: string }) => {
+      if (!input.name.trim()) throw new Error('Customer name is required.');
+      const customer: Customer = {
+        id: makeId('customer'),
+        name: input.name.trim(),
+        phone: input.phone.trim(),
+        tier: 'new',
+        points: 0,
+        visits: 0,
+        totalSpend: 0,
+        favoriteItemIds: [],
+        note: input.note.trim(),
+      };
+      setData((current) => ({
+        ...current,
+        customers: [customer, ...current.customers],
+      }));
+      return customer.id;
+    },
+    []
+  );
+
+  const createReservation = useCallback(
+    (input: Omit<Reservation, 'id' | 'status'>) => {
+      if (!input.customerName.trim())
+        throw new Error('Customer name is required.');
+      if (input.partySize <= 0) throw new Error('Party size must be positive.');
+      const reservation: Reservation = {
+        ...input,
+        id: makeId('res'),
+        status: 'booked',
+      };
+      setData((current) => ({
+        ...current,
+        reservations: [reservation, ...current.reservations],
+      }));
+      return reservation.id;
+    },
+    []
+  );
+
+  const seatReservation = useCallback(
+    (reservationId: string) => {
+      const reservation = data.reservations.find(
+        (candidate) => candidate.id === reservationId
+      );
+      if (!reservation) throw new Error('Reservation not found.');
+      if (reservation.status !== 'booked') {
+        throw new Error('Only booked reservations can be seated.');
+      }
+      if (!reservation.tableId)
+        throw new Error('Assign a table before seating.');
+      const orderId = createOrder({
+        channel: 'dineIn',
+        tableId: reservation.tableId,
+        source: `Reservation: ${reservation.customerName}`,
+      });
+      setData((current) => ({
+        ...current,
+        reservations: current.reservations.map((candidate) =>
+          candidate.id === reservationId
+            ? { ...candidate, status: 'seated' as const }
+            : candidate
+        ),
+      }));
+      return orderId;
+    },
+    [createOrder, data.reservations]
+  );
+
+  const cancelReservation = useCallback((reservationId: string) => {
+    setData((current) => ({
+      ...current,
+      reservations: current.reservations.map((candidate) =>
+        candidate.id === reservationId
+          ? { ...candidate, status: 'cancelled' as const }
+          : candidate
+      ),
+    }));
+  }, []);
+
+  const exportWorkspace = useCallback(
+    () => JSON.stringify(data, null, 2),
+    [data]
+  );
+
+  const importWorkspace = useCallback((json: string) => {
+    setData(parseWorkspace(json));
+  }, []);
+
+  const resetWorkspace = useCallback(() => {
+    setData(createSeedWorkspace());
+    window.localStorage.removeItem(STORAGE_KEY);
+  }, []);
+
+  return {
+    hydrated,
+    data,
+    createOrder,
+    addLine,
+    updateLineQuantity,
+    removeLine,
+    sendOrder,
+    advanceLine,
+    cancelLine,
+    closeOrder,
+    cancelOrder,
+    mergeOrders,
+    transferOrder,
+    openShift,
+    closeShift,
+    receiveStock,
+    createCustomer,
+    createReservation,
+    seatReservation,
+    cancelReservation,
+    exportWorkspace,
+    importWorkspace,
+    resetWorkspace,
+  };
+}
