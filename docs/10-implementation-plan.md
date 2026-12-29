@@ -21,5 +21,6 @@
 4. ~~kitchen aging indicators~~ (done); bump workflows and station-specific
    filtering persistence remain
 5. online-order import adapters behind explicit review queues
-6. accounting export handoff suitable for open.accounting
+6. ~~accounting export handoff~~ (done: `open-pos.accounting-export.v1` JSON);
+   automated sync remains
 7. optional encrypted backup/sync without making network access mandatory

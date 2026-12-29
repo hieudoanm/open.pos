@@ -14,6 +14,7 @@ import {
   stockShortages,
   usageMovements,
   validateMenuItemDraft,
+  validateModifierGroupDraft,
   validateOrder,
 } from './pos';
 import { createSeedWorkspace } from './seed';
@@ -24,6 +25,7 @@ import type {
   KitchenStation,
   LineStatus,
   MenuItem,
+  ModifierGroup,
   RecipeLine,
   ModifierOption,
   Order,
@@ -112,6 +114,18 @@ export interface PosState {
     capacity: number;
   }) => string;
   recordWaste: (ingredientId: string, quantity: number, note: string) => void;
+  createModifierGroup: (input: {
+    name: string;
+    minSelections: number;
+    maxSelections: number;
+    options: Array<{ name: string; priceDelta: number }>;
+  }) => string;
+  addModifierOption: (
+    groupId: string,
+    input: { name: string; priceDelta: number }
+  ) => void;
+  bumpReadyLines: (station?: KitchenStation) => number;
+  setOrderServiceCharge: (orderId: string, rate: number) => void;
   countStock: (
     ingredientId: string,
     countedQuantity: number,
@@ -988,6 +1002,134 @@ export function usePos(): PosState {
     [data.ingredients]
   );
 
+  const createModifierGroup = useCallback(
+    (input: {
+      name: string;
+      minSelections: number;
+      maxSelections: number;
+      options: Array<{ name: string; priceDelta: number }>;
+    }) => {
+      const errors = validateModifierGroupDraft(input);
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const group: ModifierGroup = {
+        id: makeId('mod'),
+        name: input.name.trim(),
+        minSelections: input.minSelections,
+        maxSelections: input.maxSelections,
+        options: input.options
+          .filter((option) => option.name.trim())
+          .map((option) => ({
+            id: makeId('opt'),
+            name: option.name.trim(),
+            priceDelta: Math.round(option.priceDelta),
+          })),
+      };
+      setData((current) => ({
+        ...current,
+        modifierGroups: [...current.modifierGroups, group],
+      }));
+      return group.id;
+    },
+    []
+  );
+
+  const addModifierOption = useCallback(
+    (groupId: string, input: { name: string; priceDelta: number }) => {
+      const group = data.modifierGroups.find(
+        (candidate) => candidate.id === groupId
+      );
+      if (!group) throw new Error('Modifier group not found.');
+      if (!input.name.trim()) throw new Error('Option name is required.');
+      if (input.priceDelta < 0) {
+        throw new Error('Price delta cannot be negative.');
+      }
+      setData((current) => ({
+        ...current,
+        modifierGroups: current.modifierGroups.map((candidate) =>
+          candidate.id === groupId
+            ? {
+                ...candidate,
+                options: [
+                  ...candidate.options,
+                  {
+                    id: makeId('opt'),
+                    name: input.name.trim(),
+                    priceDelta: Math.round(input.priceDelta),
+                  },
+                ],
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data.modifierGroups]
+  );
+
+  const bumpReadyLines = useCallback(
+    (station?: KitchenStation) => {
+      const bumped = data.orders.reduce(
+        (count, order) =>
+          order.status === 'completed' || order.status === 'cancelled'
+            ? count
+            : count +
+              order.lines.filter(
+                (line) =>
+                  line.status === 'ready' &&
+                  (!station || line.station === station)
+              ).length,
+        0
+      );
+      if (bumped === 0) throw new Error('No ready items to bump.');
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((order) => {
+            if (order.status === 'completed' || order.status === 'cancelled') {
+              return order;
+            }
+            const moved = {
+              ...order,
+              lines: order.lines.map((line) => {
+                if (
+                  line.status === 'ready' &&
+                  (!station || line.station === station)
+                ) {
+                  return { ...line, status: 'served' as const };
+                }
+                return line;
+              }),
+            };
+            return { ...moved, status: deriveOrderStatus(moved) };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+      return bumped;
+    },
+    [data.orders]
+  );
+
+  const setOrderServiceCharge = useCallback(
+    (orderId: string, rate: number) => {
+      const order = requireActiveOrder(data, orderId);
+      if (!Number.isFinite(rate) || rate < 0 || rate > 1) {
+        throw new Error('Service charge must be between 0% and 100%.');
+      }
+      if (order.payments.length > 0) {
+        throw new Error('Cannot change service charge after payment.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, serviceChargeRate: rate }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
   const createReservation = useCallback(
     (input: Omit<Reservation, 'id' | 'status'>) => {
       if (!input.customerName.trim())
@@ -1085,6 +1227,10 @@ export function usePos(): PosState {
     createTable,
     recordWaste,
     countStock,
+    createModifierGroup,
+    addModifierOption,
+    bumpReadyLines,
+    setOrderServiceCharge,
     createReservation,
     seatReservation,
     cancelReservation,

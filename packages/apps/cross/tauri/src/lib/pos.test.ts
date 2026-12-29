@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyIngredientUsage,
+  buildAccountingExport,
   calculateLineAmount,
   calculateOrderTotals,
   canCancelLine,
@@ -221,5 +222,31 @@ describe('miscellaneous helpers', () => {
     expect(isWorkspaceData(workspace)).toBe(true);
     expect(isWorkspaceData(null)).toBe(false);
     expect(isWorkspaceData({ ...workspace, orders: undefined })).toBe(false);
+  });
+});
+
+describe('buildAccountingExport', () => {
+  it('exports completed orders as invoice-shaped documents', () => {
+    const data = createSeedWorkspace();
+    const report = buildAccountingExport(data, '2026-12-29T12:00:00.000Z');
+    expect(report.schema).toBe('open-pos.accounting-export.v1');
+    expect(report.invoiceCount).toBe(1);
+    const invoice = report.invoices[0];
+    expect(invoice.number).toBe('POS-1024');
+    expect(invoice.lines.length).toBeGreaterThan(0);
+    expect(invoice.total).toBe(
+      invoice.subtotal + invoice.serviceCharge + invoice.vat - invoice.discount
+    );
+    expect(report.grandTotal).toBe(invoice.total);
+    expect(report.paymentTotals.cash).toBeGreaterThan(0);
+    expect(invoice.lines[0].sku).toBeTruthy();
+  });
+
+  it('excludes cancelled and active orders', () => {
+    const data = createSeedWorkspace();
+    const report = buildAccountingExport(data, '2026-12-29T12:00:00.000Z');
+    expect(
+      report.invoices.every((invoice) => invoice.number !== 'POS-1025')
+    ).toBe(true);
   });
 });

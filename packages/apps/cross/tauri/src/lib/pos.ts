@@ -425,3 +425,124 @@ export function validateMenuItemDraft(
   if (!input.categoryId) errors.push('Choose a category.');
   return errors;
 }
+
+export function validateModifierGroupDraft(input: {
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: Array<{ name: string; priceDelta: number }>;
+}): string[] {
+  const errors: string[] = [];
+  if (!input.name.trim()) errors.push('Group name is required.');
+  if (input.minSelections < 0)
+    errors.push('Minimum selections cannot be negative.');
+  if (input.maxSelections < 1)
+    errors.push('Maximum selections must be at least 1.');
+  if (input.minSelections > input.maxSelections) {
+    errors.push('Minimum selections cannot exceed maximum.');
+  }
+  const usable = input.options.filter((option) => option.name.trim());
+  if (usable.length === 0) errors.push('Add at least one option.');
+  if (usable.length < input.maxSelections) {
+    errors.push('Maximum selections cannot exceed the number of options.');
+  }
+  for (const option of usable) {
+    if (option.priceDelta < 0) {
+      errors.push(`${option.name} price delta cannot be negative.`);
+    }
+  }
+  return errors;
+}
+
+export interface AccountingExportLine {
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+  vatRate: number;
+}
+
+export interface AccountingExportInvoice {
+  number: string;
+  date: string;
+  channel: Order['channel'];
+  customerId?: string;
+  customerName?: string;
+  lines: AccountingExportLine[];
+  subtotal: number;
+  discount: number;
+  serviceCharge: number;
+  vat: number;
+  total: number;
+  payments: Array<{ method: PaymentMethod; amount: number }>;
+}
+
+export interface AccountingExport {
+  schema: 'open-pos.accounting-export.v1';
+  restaurant: string;
+  exportedAt: string;
+  invoiceCount: number;
+  invoices: AccountingExportInvoice[];
+  paymentTotals: Record<PaymentMethod, number>;
+  grandTotal: number;
+}
+
+export function buildAccountingExport(
+  data: WorkspaceData,
+  exportedAt: string
+): AccountingExport {
+  const completed = data.orders
+    .filter((order) => order.status === 'completed')
+    .sort((a, b) => (a.closedAt ?? '').localeCompare(b.closedAt ?? ''));
+  const invoices: AccountingExportInvoice[] = completed.map((order) => {
+    const totals = calculateOrderTotals(order);
+    const customer = data.customers.find(
+      (candidate) => candidate.id === order.customerId
+    );
+    return {
+      number: order.number,
+      date: order.closedAt ?? order.openedAt,
+      channel: order.channel,
+      customerId: order.customerId,
+      customerName: customer?.name,
+      lines: order.lines
+        .filter((line) => line.status !== 'cancelled')
+        .map((line) => {
+          const item = data.menuItems.find(
+            (candidate) => candidate.id === line.menuItemId
+          );
+          return {
+            sku: item?.sku ?? line.menuItemId,
+            name:
+              line.name +
+              (line.modifiers.length > 0
+                ? ` (${line.modifiers.map((modifier) => modifier.name).join(', ')})`
+                : ''),
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            amount: calculateLineAmount(line),
+            vatRate: line.vatRate,
+          };
+        }),
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      serviceCharge: totals.serviceCharge,
+      vat: totals.vat,
+      total: totals.total,
+      payments: order.payments.map((payment) => ({
+        method: payment.method,
+        amount: payment.amount,
+      })),
+    };
+  });
+  return {
+    schema: 'open-pos.accounting-export.v1',
+    restaurant: data.restaurant.name,
+    exportedAt,
+    invoiceCount: invoices.length,
+    invoices,
+    paymentTotals: paymentTotals(completed),
+    grandTotal: invoices.reduce((sum, invoice) => sum + invoice.total, 0),
+  };
+}

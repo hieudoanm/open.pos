@@ -30,6 +30,7 @@ import {
 } from 'react-icons/pi';
 
 import {
+  buildAccountingExport,
   calculateLineAmount,
   calculateOrderTotals,
   changeDue,
@@ -280,6 +281,22 @@ export default function PosApp() {
   const [menuRecipeIngredientId, setMenuRecipeIngredientId] = useState('');
   const [menuRecipeQuantity, setMenuRecipeQuantity] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [modGroupName, setModGroupName] = useState('');
+  const [modMin, setModMin] = useState('0');
+  const [modMax, setModMax] = useState('1');
+  const [modOptions, setModOptions] = useState<
+    Array<{ name: string; price: string }>
+  >([{ name: '', price: '0' }]);
+  const [optionGroupId, setOptionGroupId] = useState('');
+  const [optionName, setOptionName] = useState('');
+  const [optionPrice, setOptionPrice] = useState('0');
+  const [stationFilter, setStationFilter] = useState<KitchenStation | 'all'>(
+    () =>
+      (typeof window !== 'undefined' &&
+        (window.localStorage.getItem('open-pos.kitchen-filter') as
+          KitchenStation | 'all' | null)) ||
+      'all'
+  );
   const [sourceId, setSourceId] = useState('');
   const [targetId, setTargetId] = useState('');
   const [transferOrderId, setTransferOrderId] = useState('');
@@ -366,6 +383,28 @@ export default function PosApp() {
     anchor.download = `open-pos-workspace-${new Date().toISOString().slice(0, 10)}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
+  };
+
+  const exportAccounting = () => {
+    const payload = buildAccountingExport(data, new Date().toISOString());
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `open-pos-accounting-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice({
+      kind: 'success',
+      text: `Accounting export downloaded (${payload.invoiceCount} invoices).`,
+    });
+  };
+
+  const changeStationFilter = (next: KitchenStation | 'all') => {
+    setStationFilter(next);
+    window.localStorage.setItem('open-pos.kitchen-filter', next);
   };
 
   const importFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -786,12 +825,41 @@ export default function PosApp() {
                     {formatVnd(totals.subtotal)}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-base-content/55">Service charge</span>
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-base-content/55">
+                    Service charge
+                    <input
+                      className="input input-bordered input-xs ml-2 w-14 text-right font-mono"
+                      type="number"
+                      min="0"
+                      max="100"
+                      key={`${selectedOrder.id}-${selectedOrder.serviceChargeRate}`}
+                      defaultValue={Math.round(
+                        selectedOrder.serviceChargeRate * 100
+                      )}
+                      onBlur={(event) => {
+                        const percent = Number(event.target.value) || 0;
+                        if (
+                          percent !==
+                          Math.round(selectedOrder.serviceChargeRate * 100)
+                        ) {
+                          run(
+                            () =>
+                              pos.setOrderServiceCharge(
+                                selectedOrder.id,
+                                percent / 100
+                              ),
+                            'Service charge updated.'
+                          );
+                        }
+                      }}
+                    />
+                    <span className="text-xs">%</span>
+                  </span>
                   <span className="font-mono">
                     {formatVnd(totals.serviceCharge)}
                   </span>
-                </div>
+                </label>
                 <div className="flex justify-between">
                   <span className="text-base-content/55">VAT</span>
                   <span className="font-mono">{formatVnd(totals.vat)}</span>
@@ -1182,6 +1250,195 @@ export default function PosApp() {
             </form>
           </Card>
           <Card>
+            <h2 className="text-lg font-black">New modifier group</h2>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.createModifierGroup({
+                    name: modGroupName,
+                    minSelections: Number(modMin) || 0,
+                    maxSelections: Number(modMax) || 1,
+                    options: modOptions.map((option) => ({
+                      name: option.name,
+                      priceDelta: Number(option.price) || 0,
+                    })),
+                  });
+                  setModGroupName('');
+                  setModOptions([{ name: '', price: '0' }]);
+                }, 'Modifier group created.');
+              }}>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Group name (e.g. Ice level)"
+                value={modGroupName}
+                onChange={(event) => setModGroupName(event.target.value)}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <label className="form-control">
+                  <span className="label-text mb-1 text-xs font-bold">Min</span>
+                  <input
+                    className="input input-bordered input-sm"
+                    type="number"
+                    min="0"
+                    value={modMin}
+                    onChange={(event) => setModMin(event.target.value)}
+                  />
+                </label>
+                <label className="form-control">
+                  <span className="label-text mb-1 text-xs font-bold">Max</span>
+                  <input
+                    className="input input-bordered input-sm"
+                    type="number"
+                    min="1"
+                    value={modMax}
+                    onChange={(event) => setModMax(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="space-y-2">
+                {modOptions.map((option, index) => (
+                  <div
+                    key={index}
+                    className="grid grid-cols-[1fr_80px_28px] gap-2">
+                    <input
+                      className="input input-bordered input-xs"
+                      placeholder="Option name"
+                      value={option.name}
+                      onChange={(event) =>
+                        setModOptions((current) =>
+                          current.map((row, rowIndex) =>
+                            rowIndex === index
+                              ? { ...row, name: event.target.value }
+                              : row
+                          )
+                        )
+                      }
+                    />
+                    <input
+                      className="input input-bordered input-xs text-right font-mono"
+                      type="number"
+                      min="0"
+                      placeholder="+₫"
+                      value={option.price}
+                      onChange={(event) =>
+                        setModOptions((current) =>
+                          current.map((row, rowIndex) =>
+                            rowIndex === index
+                              ? { ...row, price: event.target.value }
+                              : row
+                          )
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs text-error"
+                      aria-label="Remove option row"
+                      disabled={modOptions.length === 1}
+                      onClick={() =>
+                        setModOptions((current) =>
+                          current.filter((_, rowIndex) => rowIndex !== index)
+                        )
+                      }>
+                      <PiTrash />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() =>
+                    setModOptions((current) => [
+                      ...current,
+                      { name: '', price: '0' },
+                    ])
+                  }>
+                  <PiPlus /> Option row
+                </button>
+              </div>
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Create group
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Modifier groups</h2>
+            <div className="mt-3 max-h-72 space-y-3 overflow-y-auto">
+              {data.modifierGroups.map((group) => (
+                <div
+                  key={group.id}
+                  className="border-base-300 rounded-xl border p-3">
+                  <div className="flex items-center justify-between">
+                    <p className="font-bold">{group.name}</p>
+                    <span className="text-base-content/45 text-xs">
+                      {group.minSelections}–{group.maxSelections}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {group.options.map((option) => (
+                      <span
+                        key={option.id}
+                        className="badge badge-sm badge-outline">
+                        {option.name}
+                        {option.priceDelta > 0
+                          ? ` +${formatVnd(option.priceDelta)}`
+                          : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <form
+              className="border-base-300 mt-3 space-y-2 border-t pt-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.addModifierOption(optionGroupId, {
+                    name: optionName,
+                    priceDelta: Number(optionPrice) || 0,
+                  });
+                  setOptionName('');
+                  setOptionPrice('0');
+                }, 'Option added.');
+              }}>
+              <select
+                className="select select-bordered select-xs w-full"
+                value={optionGroupId}
+                onChange={(event) => setOptionGroupId(event.target.value)}>
+                <option value="">Add option to group…</option>
+                {data.modifierGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-[1fr_80px_auto] gap-2">
+                <input
+                  className="input input-bordered input-xs"
+                  placeholder="Option name"
+                  value={optionName}
+                  onChange={(event) => setOptionName(event.target.value)}
+                />
+                <input
+                  className="input input-bordered input-xs text-right font-mono"
+                  type="number"
+                  min="0"
+                  value={optionPrice}
+                  onChange={(event) => setOptionPrice(event.target.value)}
+                />
+                <button
+                  className="btn btn-outline btn-xs"
+                  type="submit"
+                  disabled={!optionGroupId || !optionName.trim()}>
+                  Add
+                </button>
+              </div>
+            </form>
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">New category</h2>
             <form
               className="mt-3 flex gap-2"
@@ -1485,102 +1742,146 @@ export default function PosApp() {
 
   function renderKitchenScreen() {
     const items = openKitchenLines(data.orders);
-    const stations: KitchenStation[] = [
+    const allStations: KitchenStation[] = [
       'hotKitchen',
       'coldKitchen',
       'bar',
       'pass',
     ];
+    const stations = stationFilter === 'all' ? allStations : [stationFilter];
     return (
-      <div className="grid gap-5 xl:grid-cols-4">
-        {stations.map((station) => {
-          const stationItems = items.filter(
-            (item) => item.line.station === station
-          );
-          return (
-            <Card key={station}>
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-black">{stationLabel(station)}</h2>
-                <span className="badge badge-neutral">
-                  {stationItems.length}
-                </span>
-              </div>
-              <div className="mt-4 space-y-3">
-                {stationItems.map(({ order, line }) => (
-                  <article
-                    key={line.id}
-                    className="border-base-300 rounded-xl border p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-bold">
-                          {line.quantity} × {line.name}
-                        </p>
-                        <p className="text-base-content/50 font-mono text-xs">
-                          {order.number} · {formatTime(order.openedAt)}
-                        </p>
-                        {(() => {
-                          const minutes = lineAgeMinutes(line, order, now);
-                          const age = kitchenAgeClass(minutes);
-                          return (
-                            <span
-                              className={cx(
-                                'badge badge-sm mt-1',
-                                age === 'late'
-                                  ? 'badge-error'
-                                  : age === 'aging'
-                                    ? 'badge-warning'
-                                    : 'badge-ghost'
-                              )}>
-                              {minutes} min
-                            </span>
-                          );
-                        })()}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {(['all', ...allStations] as const).map((station) => (
+            <button
+              key={station}
+              className={cx(
+                'btn btn-sm',
+                stationFilter === station ? 'btn-neutral' : 'btn-ghost'
+              )}
+              onClick={() => changeStationFilter(station)}>
+              {station === 'all' ? 'All stations' : stationLabel(station)}
+            </button>
+          ))}
+          <button
+            className="btn btn-primary btn-sm ml-auto"
+            onClick={() =>
+              run(
+                () =>
+                  pos.bumpReadyLines(
+                    stationFilter === 'all' ? undefined : stationFilter
+                  ),
+                'Bumped ready items to served.'
+              )
+            }>
+            <PiCheck /> Bump all ready
+          </button>
+        </div>
+        <div className="grid gap-5 xl:grid-cols-4">
+          {stations.map((station) => {
+            const stationItems = items.filter(
+              (item) => item.line.station === station
+            );
+            return (
+              <Card key={station}>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-black">
+                    {stationLabel(station)}
+                  </h2>
+                  <div className="flex items-center gap-1">
+                    <button
+                      className="btn btn-ghost btn-xs"
+                      title="Bump all ready in this station"
+                      onClick={() =>
+                        run(
+                          () => pos.bumpReadyLines(station),
+                          'Station bumped.'
+                        )
+                      }>
+                      <PiCheck />
+                    </button>
+                    <span className="badge badge-neutral">
+                      {stationItems.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-4 space-y-3">
+                  {stationItems.map(({ order, line }) => (
+                    <article
+                      key={line.id}
+                      className="border-base-300 rounded-xl border p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold">
+                            {line.quantity} × {line.name}
+                          </p>
+                          <p className="text-base-content/50 font-mono text-xs">
+                            {order.number} · {formatTime(order.openedAt)}
+                          </p>
+                          {(() => {
+                            const minutes = lineAgeMinutes(line, order, now);
+                            const age = kitchenAgeClass(minutes);
+                            return (
+                              <span
+                                className={cx(
+                                  'badge badge-sm mt-1',
+                                  age === 'late'
+                                    ? 'badge-error'
+                                    : age === 'aging'
+                                      ? 'badge-warning'
+                                      : 'badge-ghost'
+                                )}>
+                                {minutes} min
+                              </span>
+                            );
+                          })()}
+                        </div>
+                        <span
+                          className={cx(
+                            'badge badge-sm',
+                            lineBadgeClass(line.status)
+                          )}>
+                          {line.status}
+                        </span>
                       </div>
-                      <span
-                        className={cx(
-                          'badge badge-sm',
-                          lineBadgeClass(line.status)
-                        )}>
-                        {line.status}
-                      </span>
-                    </div>
-                    {line.note ? (
-                      <p className="text-base-content/60 mt-2 text-xs">
-                        Note: {line.note}
-                      </p>
-                    ) : null}
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        className="btn btn-primary btn-xs"
-                        disabled={
-                          !nextLineStatus(line.status) ||
-                          line.status === 'queued'
-                        }
-                        onClick={() =>
-                          run(() => pos.advanceLine(order.id, line.id))
-                        }>
-                        <PiCheck /> {nextLineStatus(line.status) ?? 'done'}
-                      </button>
-                      <button
-                        className="btn btn-ghost btn-xs text-error"
-                        disabled={line.status !== 'sent'}
-                        onClick={() =>
-                          run(() => pos.cancelLine(order.id, line.id))
-                        }>
-                        Cancel
-                      </button>
-                    </div>
-                  </article>
-                ))}
-                {stationItems.length === 0 ? (
-                  <p className="text-base-content/45 py-8 text-center text-sm">
-                    No open production work
-                  </p>
-                ) : null}
-              </div>
-            </Card>
-          );
-        })}
+                      {line.note ? (
+                        <p className="text-base-content/60 mt-2 text-xs">
+                          Note: {line.note}
+                        </p>
+                      ) : null}
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          className="btn btn-primary btn-xs"
+                          disabled={
+                            !nextLineStatus(line.status) ||
+                            line.status === 'queued'
+                          }
+                          onClick={() =>
+                            run(() => pos.advanceLine(order.id, line.id))
+                          }>
+                          <PiCheck /> {nextLineStatus(line.status) ?? 'done'}
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-xs text-error"
+                          disabled={line.status !== 'sent'}
+                          onClick={() =>
+                            run(() => pos.cancelLine(order.id, line.id))
+                          }>
+                          Cancel
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                  {stationItems.length === 0 ? (
+                    <p className="text-base-content/45 py-8 text-center text-sm">
+                      No open production work
+                    </p>
+                  ) : null}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
       </div>
     );
   }
@@ -2295,6 +2596,12 @@ export default function PosApp() {
           <div className="mt-5 flex flex-wrap gap-2">
             <button className="btn btn-outline btn-sm" onClick={exportFile}>
               <PiDownloadSimple /> Export JSON
+            </button>
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={exportAccounting}
+              title="Invoice-shaped export of completed orders for accounting handoff">
+              <PiReceipt /> Accounting export
             </button>
             <button
               className="btn btn-outline btn-sm"

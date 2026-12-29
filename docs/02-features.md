@@ -17,7 +17,6 @@
 ## Near-term candidates
 
 - item-level discounts and service charges by channel
-- modifier group management screens
 - ingredient internal transfer workflows
 - customer-facing QR ordering import format
 - hardware abstraction for receipt printers and cash drawers

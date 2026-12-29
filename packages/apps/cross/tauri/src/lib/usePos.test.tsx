@@ -360,6 +360,98 @@ describe('usePos workspace operations', () => {
     expect(line.sentAt).toBeTruthy();
   });
 
+  it('creates modifier groups and adds options with validation', async () => {
+    const { result } = await setup();
+    expect(() =>
+      result.current.createModifierGroup({
+        name: 'Broken',
+        minSelections: 2,
+        maxSelections: 1,
+        options: [{ name: 'A', priceDelta: 0 }],
+      })
+    ).toThrow('cannot exceed maximum');
+
+    let groupId = '';
+    act(() => {
+      groupId = result.current.createModifierGroup({
+        name: 'Ice level',
+        minSelections: 1,
+        maxSelections: 1,
+        options: [
+          { name: 'Regular ice', priceDelta: 0 },
+          { name: 'Less ice', priceDelta: 0 },
+        ],
+      });
+    });
+    expect(
+      result.current.data.modifierGroups.find((group) => group.id === groupId)
+    ).toMatchObject({ name: 'Ice level', options: expect.arrayContaining([]) });
+
+    act(() =>
+      result.current.addModifierOption(groupId, {
+        name: 'No ice',
+        priceDelta: 0,
+      })
+    );
+    expect(
+      result.current.data.modifierGroups.find((group) => group.id === groupId)
+        ?.options
+    ).toHaveLength(3);
+    expect(() =>
+      result.current.addModifierOption(groupId, { name: 'Bad', priceDelta: -5 })
+    ).toThrow('negative');
+  });
+
+  it('bumps ready lines per station and rejects empty bumps', async () => {
+    const { result } = await setup();
+    expect(() => result.current.bumpReadyLines()).toThrow('No ready items');
+
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => result.current.sendOrder(orderId));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0].id;
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+
+    let bumped = 0;
+    act(() => {
+      bumped = result.current.bumpReadyLines('coldKitchen');
+    });
+    expect(bumped).toBe(1);
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)?.lines[0]
+        .status
+    ).toBe('served');
+  });
+
+  it('updates service charge rate only before payment', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-b1',
+      });
+    });
+    act(() => {
+      result.current.setOrderServiceCharge(orderId, 0.1);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.serviceChargeRate
+    ).toBe(0.1);
+    expect(() => result.current.setOrderServiceCharge(orderId, 1.5)).toThrow(
+      'between 0% and 100%'
+    );
+  });
+
   it('opens and closes shifts and receives stock', async () => {
     const { result } = await setup();
     expect(() => result.current.openShift('Cashier', 100_000)).toThrow(
