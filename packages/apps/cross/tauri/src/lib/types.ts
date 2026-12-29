@@ -86,6 +86,7 @@ export interface OrderLine {
   modifiers: SelectedModifier[];
   note: string;
   status: LineStatus;
+  sentAt?: string;
 }
 
 export interface Payment {

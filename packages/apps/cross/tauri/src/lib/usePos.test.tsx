@@ -235,6 +235,131 @@ describe('usePos workspace operations', () => {
     });
   });
 
+  it('creates menu items, validates duplicates and updates price and availability', async () => {
+    const { result } = await setup();
+    let itemId = '';
+    act(() => {
+      itemId = result.current.createMenuItem({
+        name: 'Salted coffee',
+        sku: 'CF-099',
+        categoryId: 'cat-coffee',
+        station: 'bar',
+        price: 42_000,
+        vatRate: 0.08,
+        modifierGroupIds: ['mod-size'],
+        recipe: [{ ingredientId: 'ing-coffee', quantity: 20 }],
+      });
+    });
+    expect(
+      result.current.data.menuItems.find((item) => item.id === itemId)
+    ).toMatchObject({ name: 'Salted coffee', active: true, price: 42_000 });
+
+    expect(() =>
+      result.current.createMenuItem({
+        name: 'Duplicate',
+        sku: 'cf-099',
+        categoryId: 'cat-coffee',
+        station: 'bar',
+        price: 1,
+        vatRate: 0.08,
+        modifierGroupIds: [],
+        recipe: [],
+      })
+    ).toThrow('already exists');
+
+    act(() =>
+      result.current.updateMenuItem(itemId, { price: 45_000, active: false })
+    );
+    expect(
+      result.current.data.menuItems.find((item) => item.id === itemId)
+    ).toMatchObject({ price: 45_000, active: false });
+    expect(() => result.current.updateMenuItem(itemId, { price: -1 })).toThrow(
+      'negative'
+    );
+  });
+
+  it('creates categories and tables with uniqueness validation', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.createCategory('Seasonal specials');
+    });
+    expect(
+      result.current.data.categories.some(
+        (category) => category.name === 'Seasonal specials'
+      )
+    ).toBe(true);
+
+    let tableId = '';
+    act(() => {
+      tableId = result.current.createTable({
+        label: 'C9',
+        area: 'Terrace',
+        capacity: 4,
+      });
+    });
+    expect(
+      result.current.data.tables.find((table) => table.id === tableId)
+    ).toMatchObject({ label: 'C9', status: 'available' });
+    expect(() =>
+      result.current.createTable({ label: 'c9', area: 'X', capacity: 2 })
+    ).toThrow('already exists');
+  });
+
+  it('records waste and stock-count adjustments against inventory', async () => {
+    const { result } = await setup();
+    const before =
+      result.current.data.ingredients.find(
+        (item) => item.id === 'ing-fresh-milk'
+      )?.onHand ?? 0;
+    act(() =>
+      result.current.recordWaste('ing-fresh-milk', 100, 'Spoiled batch')
+    );
+    expect(
+      result.current.data.ingredients.find(
+        (item) => item.id === 'ing-fresh-milk'
+      )?.onHand
+    ).toBe(before - 100);
+    expect(result.current.data.stockMovements[0]).toMatchObject({
+      type: 'waste',
+      quantity: 100,
+    });
+    expect(() =>
+      result.current.recordWaste('ing-fresh-milk', 999_999, 'x')
+    ).toThrow('on hand');
+
+    act(() =>
+      result.current.countStock('ing-fresh-milk', before - 250, 'Count')
+    );
+    expect(
+      result.current.data.ingredients.find(
+        (item) => item.id === 'ing-fresh-milk'
+      )?.onHand
+    ).toBe(before - 250);
+    expect(result.current.data.stockMovements[0]).toMatchObject({
+      type: 'adjustment',
+      quantity: 150,
+    });
+    expect(() =>
+      result.current.countStock('ing-fresh-milk', before - 250, 'same')
+    ).toThrow('matches');
+  });
+
+  it('stamps sentAt when lines move to the kitchen', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => result.current.sendOrder(orderId));
+    const line = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0];
+    expect(line.sentAt).toBeTruthy();
+  });
+
   it('opens and closes shifts and receives stock', async () => {
     const { result } = await setup();
     expect(() => result.current.openShift('Cashier', 100_000)).toThrow(

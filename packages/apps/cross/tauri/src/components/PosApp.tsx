@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import {
   PiArrowCounterClockwise,
@@ -25,12 +25,17 @@ import {
   PiUploadSimple,
   PiUsers,
   PiWarningCircle,
+  PiBookOpenText,
+  PiPrinter,
 } from 'react-icons/pi';
 
 import {
   calculateLineAmount,
   calculateOrderTotals,
+  changeDue,
   formatVnd,
+  kitchenAgeClass,
+  lineAgeMinutes,
   kitchenLoadByStation,
   lowStockIngredients,
   nextLineStatus,
@@ -59,6 +64,7 @@ import type {
 type ModuleId =
   | 'dashboard'
   | 'pos'
+  | 'menu'
   | 'tables'
   | 'kitchen'
   | 'inventory'
@@ -70,6 +76,7 @@ type ModuleId =
 const MODULES: Array<{ id: ModuleId; label: string; icon: typeof PiGauge }> = [
   { id: 'dashboard', label: 'Overview', icon: PiGauge },
   { id: 'pos', label: 'Register', icon: PiStorefront },
+  { id: 'menu', label: 'Menu', icon: PiBookOpenText },
   { id: 'tables', label: 'Tables', icon: PiTable },
   { id: 'kitchen', label: 'Kitchen display', icon: PiCookingPot },
   { id: 'inventory', label: 'Inventory', icon: PiPackage },
@@ -246,8 +253,10 @@ export default function PosApp() {
     data.categories[0]?.id ?? ''
   );
   const [discountInput, setDiscountInput] = useState('0');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-  const [paymentAmount, setPaymentAmount] = useState('');
+  const [tenders, setTenders] = useState<
+    Array<{ method: PaymentMethod; amount: string }>
+  >([{ method: 'cash', amount: '' }]);
+  const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
   const [customizingItemId, setCustomizingItemId] = useState<string | null>(
     null
   );
@@ -257,6 +266,20 @@ export default function PosApp() {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerNote, setCustomerNote] = useState('');
+  const [menuName, setMenuName] = useState('');
+  const [menuSku, setMenuSku] = useState('');
+  const [menuCategoryId, setMenuCategoryId] = useState(
+    data.categories[0]?.id ?? ''
+  );
+  const [menuStation, setMenuStation] = useState<KitchenStation>('bar');
+  const [menuPrice, setMenuPrice] = useState('');
+  const [menuVatPercent, setMenuVatPercent] = useState('8');
+  const [menuModifierGroupIds, setMenuModifierGroupIds] = useState<string[]>(
+    []
+  );
+  const [menuRecipeIngredientId, setMenuRecipeIngredientId] = useState('');
+  const [menuRecipeQuantity, setMenuRecipeQuantity] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [targetId, setTargetId] = useState('');
   const [transferOrderId, setTransferOrderId] = useState('');
@@ -267,6 +290,19 @@ export default function PosApp() {
   const [inventoryQuantity, setInventoryQuantity] = useState('');
   const [inventoryUnitCost, setInventoryUnitCost] = useState('');
   const [inventoryNote, setInventoryNote] = useState('');
+  const [wasteIngredientId, setWasteIngredientId] = useState(
+    data.ingredients[0]?.id ?? ''
+  );
+  const [wasteQuantity, setWasteQuantity] = useState('');
+  const [wasteNote, setWasteNote] = useState('');
+  const [countIngredientId, setCountIngredientId] = useState(
+    data.ingredients[0]?.id ?? ''
+  );
+  const [countQuantity, setCountQuantity] = useState('');
+  const [countNote, setCountNote] = useState('');
+  const [tableLabel, setTableLabel] = useState('');
+  const [tableArea, setTableArea] = useState('');
+  const [tableCapacity, setTableCapacity] = useState('4');
   const [reservationCustomerName, setReservationCustomerName] = useState('');
   const [reservationPhone, setReservationPhone] = useState('');
   const [reservationPartySize, setReservationPartySize] = useState('2');
@@ -278,6 +314,11 @@ export default function PosApp() {
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const openOrders = useMemo(() => activeOrders(data), [data]);
   const selectedOrder = useMemo(
@@ -770,34 +811,127 @@ export default function PosApp() {
                   <span className="font-mono">{formatVnd(totals.total)}</span>
                 </div>
               </div>
-              <div className="mt-4 grid grid-cols-[1fr_130px] gap-2">
-                <select
-                  className="select select-bordered select-sm"
-                  value={paymentMethod}
-                  onChange={(event) =>
-                    setPaymentMethod(event.target.value as PaymentMethod)
-                  }>
-                  {(
-                    [
-                      'cash',
-                      'card',
-                      'bankTransfer',
-                      'eWallet',
-                    ] as PaymentMethod[]
-                  ).map((method) => (
-                    <option key={method} value={method}>
-                      {paymentLabel(method)}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="input input-bordered input-sm text-right font-mono"
-                  type="number"
-                  min="0"
-                  placeholder={String(Math.max(0, totals.balance))}
-                  value={paymentAmount}
-                  onChange={(event) => setPaymentAmount(event.target.value)}
-                />
+              <div className="mt-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-base-content/55 text-sm font-bold">
+                    Tenders
+                  </span>
+                  <button
+                    className="btn btn-ghost btn-xs"
+                    onClick={() =>
+                      setTenders((current) => [
+                        ...current,
+                        {
+                          method:
+                            current.length === 0
+                              ? 'cash'
+                              : (['card', 'bankTransfer', 'eWallet'] as const)[
+                                  (current.length - 1) % 3
+                                ],
+                          amount: '',
+                        },
+                      ])
+                    }>
+                    <PiPlus /> Add tender
+                  </button>
+                </div>
+                {tenders.map((tender, index) => (
+                  <div
+                    key={index}
+                    className="grid grid-cols-[1fr_110px_28px] gap-2">
+                    <select
+                      className="select select-bordered select-sm"
+                      value={tender.method}
+                      onChange={(event) =>
+                        setTenders((current) =>
+                          current.map((row, rowIndex) =>
+                            rowIndex === index
+                              ? {
+                                  ...row,
+                                  method: event.target.value as PaymentMethod,
+                                }
+                              : row
+                          )
+                        )
+                      }>
+                      {(
+                        [
+                          'cash',
+                          'card',
+                          'bankTransfer',
+                          'eWallet',
+                        ] as PaymentMethod[]
+                      ).map((method) => (
+                        <option key={method} value={method}>
+                          {paymentLabel(method)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="input input-bordered input-sm text-right font-mono"
+                      type="number"
+                      min="0"
+                      placeholder={
+                        index === 0 ? String(Math.max(0, totals.balance)) : '0'
+                      }
+                      value={tender.amount}
+                      onChange={(event) =>
+                        setTenders((current) =>
+                          current.map((row, rowIndex) =>
+                            rowIndex === index
+                              ? { ...row, amount: event.target.value }
+                              : row
+                          )
+                        )
+                      }
+                    />
+                    <button
+                      className="btn btn-ghost btn-xs text-error"
+                      aria-label="Remove tender"
+                      disabled={tenders.length === 1}
+                      onClick={() =>
+                        setTenders((current) =>
+                          current.filter((_, rowIndex) => rowIndex !== index)
+                        )
+                      }>
+                      <PiTrash />
+                    </button>
+                  </div>
+                ))}
+                {(() => {
+                  const tendered = tenders.reduce(
+                    (sum, tender, index) =>
+                      sum +
+                      (Number(tender.amount) ||
+                        (index === 0 && tenders.length === 1
+                          ? Math.max(0, totals.balance)
+                          : 0)),
+                    0
+                  );
+                  const change = changeDue(totals.balance, tendered);
+                  return (
+                    <div className="text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-base-content/55">Tendered</span>
+                        <span className="font-mono">{formatVnd(tendered)}</span>
+                      </div>
+                      {change > 0 ? (
+                        <div className="text-success flex justify-between font-bold">
+                          <span>Change due</span>
+                          <span className="font-mono">{formatVnd(change)}</span>
+                        </div>
+                      ) : null}
+                      {tendered < totals.balance ? (
+                        <div className="text-error flex justify-between">
+                          <span>Remaining</span>
+                          <span className="font-mono">
+                            {formatVnd(totals.balance - tendered)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
@@ -819,19 +953,26 @@ export default function PosApp() {
                   className="btn btn-primary btn-sm"
                   disabled={selectedOrder.lines.length === 0}
                   onClick={() =>
-                    run(
-                      () =>
-                        pos.closeOrder(selectedOrder.id, {
-                          discountAmount: Number(discountInput) || 0,
-                          payments: [
-                            {
-                              method: paymentMethod,
-                              amount: Number(paymentAmount) || totals.balance,
-                            },
-                          ],
-                        }),
-                      'Order completed and inventory consumed.'
-                    )
+                    run(() => {
+                      const payments = tenders
+                        .map((tender, index) => ({
+                          method: tender.method,
+                          amount:
+                            Number(tender.amount) ||
+                            (index === 0 && tenders.length === 1
+                              ? Math.max(0, totals.balance)
+                              : 0),
+                        }))
+                        .filter((payment) => payment.amount > 0);
+                      pos.closeOrder(selectedOrder.id, {
+                        discountAmount: Number(discountInput) || 0,
+                        payments,
+                      });
+                      setReceiptOrderId(selectedOrder.id);
+                      setSelectedOrderId('');
+                      setDiscountInput('0');
+                      setTenders([{ method: 'cash', amount: '' }]);
+                    }, 'Order completed and inventory consumed.')
                   }>
                   <PiReceipt /> Pay & close
                 </button>
@@ -848,7 +989,16 @@ export default function PosApp() {
                 <button
                   className="btn btn-ghost btn-sm"
                   onClick={() =>
-                    setPaymentAmount(String(Math.max(0, totals.balance)))
+                    setTenders((current) =>
+                      current.map((row, index) =>
+                        index === 0
+                          ? {
+                              ...row,
+                              amount: String(Math.max(0, totals.balance)),
+                            }
+                          : row
+                      )
+                    )
                   }>
                   Exact amount
                 </button>
@@ -865,9 +1015,338 @@ export default function PosApp() {
     );
   }
 
+  function renderMenuScreen() {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      run(() => {
+        pos.createMenuItem({
+          name: menuName,
+          sku: menuSku,
+          categoryId: menuCategoryId,
+          station: menuStation,
+          price: Number(menuPrice),
+          vatRate: (Number(menuVatPercent) || 0) / 100,
+          modifierGroupIds: menuModifierGroupIds,
+          recipe:
+            menuRecipeIngredientId && Number(menuRecipeQuantity) > 0
+              ? [
+                  {
+                    ingredientId: menuRecipeIngredientId,
+                    quantity: Number(menuRecipeQuantity),
+                  },
+                ]
+              : [],
+        });
+        setMenuName('');
+        setMenuSku('');
+        setMenuPrice('');
+        setMenuModifierGroupIds([]);
+        setMenuRecipeIngredientId('');
+        setMenuRecipeQuantity('');
+      }, 'Menu item created.');
+    };
+
+    return (
+      <div className="grid gap-5 xl:grid-cols-[400px_1fr]">
+        <div className="space-y-5">
+          <Card>
+            <h2 className="text-lg font-black">New menu item</h2>
+            <form className="mt-4 space-y-3" onSubmit={submit}>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Item name"
+                value={menuName}
+                onChange={(event) => setMenuName(event.target.value)}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  className="input input-bordered input-sm"
+                  placeholder="SKU e.g. CF-010"
+                  value={menuSku}
+                  onChange={(event) => setMenuSku(event.target.value)}
+                />
+                <input
+                  className="input input-bordered input-sm"
+                  type="number"
+                  min="0"
+                  placeholder="Price"
+                  value={menuPrice}
+                  onChange={(event) => setMenuPrice(event.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  className="select select-bordered select-sm"
+                  value={menuCategoryId}
+                  onChange={(event) => setMenuCategoryId(event.target.value)}>
+                  {data.categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select select-bordered select-sm"
+                  value={menuStation}
+                  onChange={(event) =>
+                    setMenuStation(event.target.value as KitchenStation)
+                  }>
+                  {(
+                    [
+                      'hotKitchen',
+                      'coldKitchen',
+                      'bar',
+                      'pass',
+                    ] as KitchenStation[]
+                  ).map((station) => (
+                    <option key={station} value={station}>
+                      {stationLabel(station)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label className="form-control">
+                <span className="label-text mb-1 text-xs font-bold">
+                  VAT rate (%)
+                </span>
+                <input
+                  className="input input-bordered input-sm"
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={menuVatPercent}
+                  onChange={(event) => setMenuVatPercent(event.target.value)}
+                />
+              </label>
+              <div>
+                <p className="label-text mb-1 text-xs font-bold">
+                  Modifier groups
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {data.modifierGroups.map((group) => {
+                    const active = menuModifierGroupIds.includes(group.id);
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        className={cx(
+                          'btn btn-xs',
+                          active ? 'btn-neutral' : 'btn-outline'
+                        )}
+                        onClick={() =>
+                          setMenuModifierGroupIds((current) =>
+                            active
+                              ? current.filter((id) => id !== group.id)
+                              : [...current, group.id]
+                          )
+                        }>
+                        {group.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <p className="label-text mb-1 text-xs font-bold">
+                  Recipe line (optional)
+                </p>
+                <div className="grid grid-cols-[1fr_90px] gap-2">
+                  <select
+                    className="select select-bordered select-sm"
+                    value={menuRecipeIngredientId}
+                    onChange={(event) =>
+                      setMenuRecipeIngredientId(event.target.value)
+                    }>
+                    <option value="">No ingredient</option>
+                    {data.ingredients.map((ingredient) => (
+                      <option key={ingredient.id} value={ingredient.id}>
+                        {ingredient.name} ({ingredient.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input input-bordered input-sm"
+                    type="number"
+                    min="0"
+                    placeholder="Qty"
+                    value={menuRecipeQuantity}
+                    onChange={(event) =>
+                      setMenuRecipeQuantity(event.target.value)
+                    }
+                  />
+                </div>
+              </div>
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Create item
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">New category</h2>
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.createCategory(newCategoryName);
+                  setNewCategoryName('');
+                }, 'Category created.');
+              }}>
+              <input
+                className="input input-bordered input-sm flex-1"
+                placeholder="Category name"
+                value={newCategoryName}
+                onChange={(event) => setNewCategoryName(event.target.value)}
+              />
+              <button className="btn btn-outline btn-sm" type="submit">
+                Add
+              </button>
+            </form>
+          </Card>
+        </div>
+        <Card>
+          <h2 className="text-lg font-black">Menu items</h2>
+          <div className="mt-4 overflow-x-auto">
+            <table className="table-sm table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Station</th>
+                  <th>Price</th>
+                  <th>Recipe</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.menuItems.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <div className="font-bold">{item.name}</div>
+                      <div className="text-base-content/45 font-mono text-xs">
+                        {item.sku} ·{' '}
+                        {data.categories.find(
+                          (category) => category.id === item.categoryId
+                        )?.name ?? '—'}
+                      </div>
+                    </td>
+                    <td>{stationLabel(item.station)}</td>
+                    <td>
+                      <input
+                        className="input input-bordered input-xs w-24 text-right font-mono"
+                        type="number"
+                        min="0"
+                        defaultValue={item.price}
+                        key={`${item.id}-${item.price}`}
+                        onBlur={(event) => {
+                          const price = Number(event.target.value);
+                          if (price !== item.price) {
+                            run(
+                              () => pos.updateMenuItem(item.id, { price }),
+                              'Price updated.'
+                            );
+                          }
+                        }}
+                      />
+                    </td>
+                    <td className="text-xs">
+                      {item.recipe.length > 0
+                        ? item.recipe
+                            .map((line) => {
+                              const ingredient = data.ingredients.find(
+                                (candidate) =>
+                                  candidate.id === line.ingredientId
+                              );
+                              return `${ingredient?.name ?? line.ingredientId} ${line.quantity}`;
+                            })
+                            .join(' · ')
+                        : '—'}
+                    </td>
+                    <td>
+                      <span
+                        className={cx(
+                          'badge badge-sm',
+                          item.active ? 'badge-success' : 'badge-neutral'
+                        )}>
+                        {item.active ? 'active' : 'inactive'}
+                      </span>
+                    </td>
+                    <td className="text-right">
+                      <button
+                        className="btn btn-ghost btn-xs"
+                        onClick={() =>
+                          run(
+                            () =>
+                              pos.updateMenuItem(item.id, {
+                                active: !item.active,
+                              }),
+                            item.active ? 'Item disabled.' : 'Item enabled.'
+                          )
+                        }>
+                        {item.active ? 'Disable' : 'Enable'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   function renderTablesScreen() {
     return (
       <div className="space-y-5">
+        <Card>
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              run(() => {
+                pos.createTable({
+                  label: tableLabel,
+                  area: tableArea,
+                  capacity: Number(tableCapacity),
+                });
+                setTableLabel('');
+                setTableArea('');
+              }, 'Table added to floor plan.');
+            }}>
+            <label className="form-control">
+              <span className="label-text mb-1 text-xs font-bold">Label</span>
+              <input
+                className="input input-bordered input-sm w-24"
+                placeholder="C1"
+                value={tableLabel}
+                onChange={(event) => setTableLabel(event.target.value)}
+              />
+            </label>
+            <label className="form-control">
+              <span className="label-text mb-1 text-xs font-bold">Area</span>
+              <input
+                className="input input-bordered input-sm w-32"
+                placeholder="Terrace"
+                value={tableArea}
+                onChange={(event) => setTableArea(event.target.value)}
+              />
+            </label>
+            <label className="form-control">
+              <span className="label-text mb-1 text-xs font-bold">Seats</span>
+              <input
+                className="input input-bordered input-sm w-20"
+                type="number"
+                min="1"
+                value={tableCapacity}
+                onChange={(event) => setTableCapacity(event.target.value)}
+              />
+            </label>
+            <button className="btn btn-primary btn-sm" type="submit">
+              <PiPlus /> Add table
+            </button>
+          </form>
+        </Card>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {data.tables.map((table) => {
             const order = data.orders.find(
@@ -1039,6 +1518,23 @@ export default function PosApp() {
                         <p className="text-base-content/50 font-mono text-xs">
                           {order.number} · {formatTime(order.openedAt)}
                         </p>
+                        {(() => {
+                          const minutes = lineAgeMinutes(line, order, now);
+                          const age = kitchenAgeClass(minutes);
+                          return (
+                            <span
+                              className={cx(
+                                'badge badge-sm mt-1',
+                                age === 'late'
+                                  ? 'badge-error'
+                                  : age === 'aging'
+                                    ? 'badge-warning'
+                                    : 'badge-ghost'
+                              )}>
+                              {minutes} min
+                            </span>
+                          );
+                        })()}
                       </div>
                       <span
                         className={cx(
@@ -1197,6 +1693,101 @@ export default function PosApp() {
               />
               <button className="btn btn-primary btn-sm w-full" type="submit">
                 Receive
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Record waste</h2>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.recordWaste(
+                    wasteIngredientId,
+                    Number(wasteQuantity),
+                    wasteNote
+                  );
+                  setWasteQuantity('');
+                  setWasteNote('');
+                }, 'Waste recorded.');
+              }}>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={wasteIngredientId}
+                onChange={(event) => setWasteIngredientId(event.target.value)}>
+                {data.ingredients.map((ingredient) => (
+                  <option key={ingredient.id} value={ingredient.id}>
+                    {ingredient.name} · {ingredient.onHand} {ingredient.unit}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input input-bordered input-sm w-full"
+                type="number"
+                min="0"
+                placeholder="Wasted quantity"
+                value={wasteQuantity}
+                onChange={(event) => setWasteQuantity(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Reason (spoilage, spill, over-production)"
+                value={wasteNote}
+                onChange={(event) => setWasteNote(event.target.value)}
+              />
+              <button className="btn btn-outline btn-sm w-full" type="submit">
+                Record waste
+              </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Stock count</h2>
+            <p className="text-base-content/55 mt-1 text-xs">
+              Enter the physically counted quantity; the adjustment delta is
+              recorded as a movement.
+            </p>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.countStock(
+                    countIngredientId,
+                    Number(countQuantity),
+                    countNote
+                  );
+                  setCountQuantity('');
+                  setCountNote('');
+                }, 'Stock count applied.');
+              }}>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={countIngredientId}
+                onChange={(event) => setCountIngredientId(event.target.value)}>
+                {data.ingredients.map((ingredient) => (
+                  <option key={ingredient.id} value={ingredient.id}>
+                    {ingredient.name} · system {ingredient.onHand}{' '}
+                    {ingredient.unit}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input input-bordered input-sm w-full"
+                type="number"
+                min="0"
+                placeholder="Counted quantity"
+                value={countQuantity}
+                onChange={(event) => setCountQuantity(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Count note"
+                value={countNote}
+                onChange={(event) => setCountNote(event.target.value)}
+              />
+              <button className="btn btn-outline btn-sm w-full" type="submit">
+                Apply count
               </button>
             </form>
           </Card>
@@ -1741,6 +2332,11 @@ export default function PosApp() {
       description:
         'Create orders, configure menu items, send production work and close payments.',
     },
+    menu: {
+      title: 'Menu management',
+      description:
+        'Create items, tune prices and availability, and attach modifier groups or recipe lines.',
+    },
     tables: {
       title: 'Tables & floor',
       description:
@@ -1783,19 +2379,21 @@ export default function PosApp() {
       ? renderDashboardScreen()
       : activeModule === 'pos'
         ? renderRegisterScreen()
-        : activeModule === 'tables'
-          ? renderTablesScreen()
-          : activeModule === 'kitchen'
-            ? renderKitchenScreen()
-            : activeModule === 'inventory'
-              ? renderInventoryScreen()
-              : activeModule === 'customers'
-                ? renderCustomersScreen()
-                : activeModule === 'reservations'
-                  ? renderReservationsScreen()
-                  : activeModule === 'reports'
-                    ? renderReportsScreen()
-                    : renderSettingsScreen();
+        : activeModule === 'menu'
+          ? renderMenuScreen()
+          : activeModule === 'tables'
+            ? renderTablesScreen()
+            : activeModule === 'kitchen'
+              ? renderKitchenScreen()
+              : activeModule === 'inventory'
+                ? renderInventoryScreen()
+                : activeModule === 'customers'
+                  ? renderCustomersScreen()
+                  : activeModule === 'reservations'
+                    ? renderReservationsScreen()
+                    : activeModule === 'reports'
+                      ? renderReportsScreen()
+                      : renderSettingsScreen();
 
   if (!pos.hydrated) {
     return (
@@ -1941,6 +2539,128 @@ export default function PosApp() {
           </nav>
         </div>
       ) : null}
+      {receiptOrderId
+        ? (() => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === receiptOrderId
+            );
+            if (!order) return null;
+            const totals = calculateOrderTotals(order);
+            const change = changeDue(totals.total, totals.paid);
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close receipt"
+                  onClick={() => setReceiptOrderId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                  <div className="card-body">
+                    <div className="text-center">
+                      <h2 className="text-xl font-black">
+                        {data.restaurant.name}
+                      </h2>
+                      <p className="text-base-content/50 text-xs">
+                        {data.restaurant.address}
+                      </p>
+                      <p className="mt-2 font-mono text-sm font-bold">
+                        {order.number}
+                      </p>
+                      <p className="text-base-content/50 font-mono text-xs">
+                        {formatTime(order.closedAt ?? order.openedAt)} ·{' '}
+                        {CHANNEL_LABELS[order.channel]}
+                      </p>
+                    </div>
+                    <div className="border-base-300 mt-4 space-y-2 border-t border-dashed pt-4">
+                      {order.lines
+                        .filter((line) => line.status !== 'cancelled')
+                        .map((line) => (
+                          <div key={line.id} className="text-sm">
+                            <div className="flex justify-between gap-2">
+                              <span>
+                                {line.quantity} × {line.name}
+                              </span>
+                              <span className="font-mono">
+                                {formatVnd(calculateLineAmount(line))}
+                              </span>
+                            </div>
+                            {line.modifiers.length > 0 || line.note ? (
+                              <p className="text-base-content/45 text-xs">
+                                {line.modifiers
+                                  .map((modifier) => modifier.name)
+                                  .join(' · ')}
+                                {line.note ? ` · ${line.note}` : ''}
+                              </p>
+                            ) : null}
+                          </div>
+                        ))}
+                    </div>
+                    <div className="border-base-300 mt-2 space-y-1 border-t border-dashed pt-3 text-sm">
+                      <div className="flex justify-between">
+                        <span>Subtotal</span>
+                        <span className="font-mono">
+                          {formatVnd(totals.subtotal)}
+                        </span>
+                      </div>
+                      {totals.discount > 0 ? (
+                        <div className="flex justify-between">
+                          <span>Discount</span>
+                          <span className="font-mono">
+                            −{formatVnd(totals.discount)}
+                          </span>
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between">
+                        <span>Service charge</span>
+                        <span className="font-mono">
+                          {formatVnd(totals.serviceCharge)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>VAT</span>
+                        <span className="font-mono">
+                          {formatVnd(totals.vat)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-lg font-black">
+                        <span>Total</span>
+                        <span className="font-mono">
+                          {formatVnd(totals.total)}
+                        </span>
+                      </div>
+                      {order.payments.map((payment) => (
+                        <div key={payment.id} className="flex justify-between">
+                          <span>{paymentLabel(payment.method)}</span>
+                          <span className="font-mono">
+                            {formatVnd(payment.amount)}
+                          </span>
+                        </div>
+                      ))}
+                      {change > 0 ? (
+                        <div className="flex justify-between font-bold">
+                          <span>Change</span>
+                          <span className="font-mono">{formatVnd(change)}</span>
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-2">
+                      <button
+                        className="btn btn-outline btn-sm"
+                        onClick={() => window.print()}>
+                        <PiPrinter /> Print
+                      </button>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setReceiptOrderId(null)}>
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {customizingItem ? (
         <div className="fixed inset-0 z-50 grid place-items-center p-4">
           <button

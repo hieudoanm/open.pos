@@ -87,13 +87,14 @@ try {
 
   const modules = [
     ['Register', '03-register.png'],
-    ['Tables', '05-tables.png'],
-    ['Kitchen display', '06-kitchen-display.png'],
-    ['Inventory', '07-inventory.png'],
-    ['Customers', '08-customers.png'],
-    ['Reservations', '09-reservations.png'],
-    ['Reports', '10-reports.png'],
-    ['Settings', '11-settings.png'],
+    ['Menu', '05-menu.png'],
+    ['Tables', '06-tables.png'],
+    ['Kitchen display', '07-kitchen-display.png'],
+    ['Inventory', '08-inventory.png'],
+    ['Customers', '09-customers.png'],
+    ['Reservations', '10-reservations.png'],
+    ['Reports', '11-reports.png'],
+    ['Settings', '12-settings.png'],
   ];
   for (const [label, file] of modules) {
     await openModule(label);

@@ -13,12 +13,18 @@ import {
   nextLineStatus,
   stockShortages,
   usageMovements,
+  validateMenuItemDraft,
   validateOrder,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type {
+  Category,
   Customer,
+  DiningTable,
+  KitchenStation,
   LineStatus,
+  MenuItem,
+  RecipeLine,
   ModifierOption,
   Order,
   OrderChannel,
@@ -80,6 +86,37 @@ export interface PosState {
     phone: string;
     note: string;
   }) => string;
+  createCategory: (name: string) => string;
+  createMenuItem: (input: {
+    name: string;
+    sku: string;
+    categoryId: string;
+    station: KitchenStation;
+    price: number;
+    vatRate: number;
+    modifierGroupIds: string[];
+    recipe: RecipeLine[];
+  }) => string;
+  updateMenuItem: (
+    itemId: string,
+    patch: Partial<
+      Pick<
+        MenuItem,
+        'name' | 'price' | 'vatRate' | 'station' | 'categoryId' | 'active'
+      >
+    >
+  ) => void;
+  createTable: (input: {
+    label: string;
+    area: string;
+    capacity: number;
+  }) => string;
+  recordWaste: (ingredientId: string, quantity: number, note: string) => void;
+  countStock: (
+    ingredientId: string,
+    countedQuantity: number,
+    note: string
+  ) => void;
   createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
@@ -376,7 +413,11 @@ export function usePos(): PosState {
               ...candidate,
               lines: candidate.lines.map((line) =>
                 line.status === 'queued'
-                  ? { ...line, status: 'sent' as LineStatus }
+                  ? {
+                      ...line,
+                      status: 'sent' as LineStatus,
+                      sentAt: line.sentAt ?? new Date().toISOString(),
+                    }
                   : line
               ),
             };
@@ -404,7 +445,16 @@ export function usePos(): PosState {
             const moved = {
               ...candidate,
               lines: candidate.lines.map((item) =>
-                item.id === lineId ? { ...item, status: nextStatus } : item
+                item.id === lineId
+                  ? {
+                      ...item,
+                      status: nextStatus,
+                      sentAt:
+                        nextStatus === 'sent'
+                          ? (item.sentAt ?? new Date().toISOString())
+                          : item.sentAt,
+                    }
+                  : item
               ),
             };
             return { ...moved, status: deriveOrderStatus(moved) };
@@ -750,6 +800,194 @@ export function usePos(): PosState {
     []
   );
 
+  const createCategory = useCallback((name: string) => {
+    if (!name.trim()) throw new Error('Category name is required.');
+    const category: Category = {
+      id: makeId('cat'),
+      name: name.trim(),
+      sortOrder: Date.now() % 100000,
+    };
+    setData((current) => ({
+      ...current,
+      categories: [...current.categories, category],
+    }));
+    return category.id;
+  }, []);
+
+  const createMenuItem = useCallback(
+    (input: {
+      name: string;
+      sku: string;
+      categoryId: string;
+      station: KitchenStation;
+      price: number;
+      vatRate: number;
+      modifierGroupIds: string[];
+      recipe: RecipeLine[];
+    }) => {
+      const errors = validateMenuItemDraft(input, data.menuItems);
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const item: MenuItem = {
+        id: makeId('menu'),
+        sku: input.sku.trim().toUpperCase(),
+        name: input.name.trim(),
+        categoryId: input.categoryId,
+        station: input.station,
+        price: Math.round(input.price),
+        vatRate: input.vatRate,
+        active: true,
+        modifierGroupIds: input.modifierGroupIds,
+        recipe: input.recipe,
+      };
+      setData((current) => ({
+        ...current,
+        menuItems: [...current.menuItems, item],
+      }));
+      return item.id;
+    },
+    [data.menuItems]
+  );
+
+  const updateMenuItem = useCallback(
+    (
+      itemId: string,
+      patch: Partial<
+        Pick<
+          MenuItem,
+          'name' | 'price' | 'vatRate' | 'station' | 'categoryId' | 'active'
+        >
+      >
+    ) => {
+      if (!data.menuItems.some((item) => item.id === itemId)) {
+        throw new Error('Menu item not found.');
+      }
+      if (patch.price !== undefined && patch.price < 0) {
+        throw new Error('Price cannot be negative.');
+      }
+      if (
+        patch.vatRate !== undefined &&
+        (patch.vatRate < 0 || patch.vatRate > 1)
+      ) {
+        throw new Error('VAT rate must be between 0% and 100%.');
+      }
+      if (patch.name !== undefined && !patch.name.trim()) {
+        throw new Error('Item name is required.');
+      }
+      setData((current) => ({
+        ...current,
+        menuItems: current.menuItems.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                ...patch,
+                name: patch.name?.trim() ?? item.name,
+                price:
+                  patch.price !== undefined
+                    ? Math.round(patch.price)
+                    : item.price,
+              }
+            : item
+        ),
+      }));
+    },
+    [data.menuItems]
+  );
+
+  const createTable = useCallback(
+    (input: { label: string; area: string; capacity: number }) => {
+      if (!input.label.trim()) throw new Error('Table label is required.');
+      if (input.capacity <= 0) throw new Error('Capacity must be positive.');
+      if (
+        data.tables.some(
+          (table) =>
+            table.label.toLowerCase() === input.label.trim().toLowerCase()
+        )
+      ) {
+        throw new Error(`Table ${input.label} already exists.`);
+      }
+      const table: DiningTable = {
+        id: makeId('table'),
+        label: input.label.trim(),
+        area: input.area.trim() || 'Main',
+        capacity: input.capacity,
+        status: 'available',
+      };
+      setData((current) => ({
+        ...current,
+        tables: [...current.tables, table],
+      }));
+      return table.id;
+    },
+    [data.tables]
+  );
+
+  const recordWaste = useCallback(
+    (ingredientId: string, quantity: number, note: string) => {
+      const ingredient = data.ingredients.find(
+        (item) => item.id === ingredientId
+      );
+      if (!ingredient) throw new Error('Ingredient not found.');
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new Error('Waste quantity must be positive.');
+      }
+      if (quantity > ingredient.onHand) {
+        throw new Error(
+          `Cannot waste ${quantity} ${ingredient.unit}; only ${ingredient.onHand} on hand.`
+        );
+      }
+      const movement: StockMovement = {
+        id: makeId('move'),
+        ingredientId,
+        type: 'waste',
+        quantity,
+        reference: `WST-${Date.now().toString(36).toUpperCase()}`,
+        note,
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((item) =>
+          item.id === ingredientId
+            ? { ...item, onHand: item.onHand - quantity }
+            : item
+        ),
+        stockMovements: [movement, ...current.stockMovements],
+      }));
+    },
+    [data.ingredients]
+  );
+
+  const countStock = useCallback(
+    (ingredientId: string, countedQuantity: number, note: string) => {
+      const ingredient = data.ingredients.find(
+        (item) => item.id === ingredientId
+      );
+      if (!ingredient) throw new Error('Ingredient not found.');
+      if (!Number.isFinite(countedQuantity) || countedQuantity < 0) {
+        throw new Error('Counted quantity cannot be negative.');
+      }
+      const delta = countedQuantity - ingredient.onHand;
+      if (delta === 0) throw new Error('Counted quantity matches stock.');
+      const movement: StockMovement = {
+        id: makeId('move'),
+        ingredientId,
+        type: 'adjustment',
+        quantity: Math.abs(delta),
+        reference: `CNT-${Date.now().toString(36).toUpperCase()}`,
+        note: `${note}${note ? ' · ' : ''}${delta > 0 ? '+' : ''}${delta} ${ingredient.unit}`,
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((item) =>
+          item.id === ingredientId ? { ...item, onHand: countedQuantity } : item
+        ),
+        stockMovements: [movement, ...current.stockMovements],
+      }));
+    },
+    [data.ingredients]
+  );
+
   const createReservation = useCallback(
     (input: Omit<Reservation, 'id' | 'status'>) => {
       if (!input.customerName.trim())
@@ -841,6 +1079,12 @@ export function usePos(): PosState {
     closeShift,
     receiveStock,
     createCustomer,
+    createCategory,
+    createMenuItem,
+    updateMenuItem,
+    createTable,
+    recordWaste,
+    countStock,
     createReservation,
     seatReservation,
     cancelReservation,

@@ -16,11 +16,9 @@
 
 ## Near-term candidates
 
-- split payments across multiple tenders with change-due modeling
-- item-level discounts, service charges by channel and receipt preview
-- menu and modifier management screens
-- ingredient stock counts, waste and internal transfer workflows
-- preparation-time aging and kitchen escalation alerts
+- item-level discounts and service charges by channel
+- modifier group management screens
+- ingredient internal transfer workflows
 - customer-facing QR ordering import format
 - hardware abstraction for receipt printers and cash drawers
 

@@ -373,3 +373,55 @@ export function isWorkspaceData(value: unknown): value is WorkspaceData {
     Array.isArray(value.stockMovements)
   );
 }
+
+export function changeDue(total: number, paid: number): number {
+  return Math.max(0, paid - total);
+}
+
+export function lineAgeMinutes(
+  line: OrderLine,
+  order: Order,
+  now: Date
+): number {
+  const started = line.sentAt ?? order.openedAt;
+  return Math.max(
+    0,
+    Math.floor((now.getTime() - new Date(started).getTime()) / 60_000)
+  );
+}
+
+export function kitchenAgeClass(minutes: number): 'fresh' | 'aging' | 'late' {
+  if (minutes >= 15) return 'late';
+  if (minutes >= 8) return 'aging';
+  return 'fresh';
+}
+
+export function validateMenuItemDraft(
+  input: {
+    name: string;
+    sku: string;
+    price: number;
+    vatRate: number;
+    categoryId: string;
+  },
+  existing: MenuItem[]
+): string[] {
+  const errors: string[] = [];
+  if (!input.name.trim()) errors.push('Item name is required.');
+  if (!input.sku.trim()) errors.push('SKU is required.');
+  if (
+    existing.some(
+      (item) => item.sku.toLowerCase() === input.sku.trim().toLowerCase()
+    )
+  ) {
+    errors.push(`SKU ${input.sku} already exists.`);
+  }
+  if (!Number.isFinite(input.price) || input.price < 0) {
+    errors.push('Price cannot be negative.');
+  }
+  if (input.vatRate < 0 || input.vatRate > 1) {
+    errors.push('VAT rate must be between 0% and 100%.');
+  }
+  if (!input.categoryId) errors.push('Choose a category.');
+  return errors;
+}
