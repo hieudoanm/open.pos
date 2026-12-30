@@ -70,6 +70,9 @@ import {
   stockDepletion,
   usageVariance,
   lossControlReport,
+  tipPoolReport,
+  autoAcceptableInboxOrders,
+  dayDigest,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2407,5 +2410,162 @@ describe('lossControlReport', () => {
       data.staff
     );
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe('tipPoolReport', () => {
+  it('distributes tips proportionally to clocked hours', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        closedAt: new Date(now.getTime() - dayMs).toISOString(),
+        tips: [
+          {
+            id: 't1',
+            amount: 100000,
+            method: 'cash',
+            tenderedAt: new Date(now.getTime() - dayMs).toISOString(),
+          },
+        ],
+      },
+    ];
+    const yesterday = new Date(now.getTime() - dayMs);
+    data.timeClock = [
+      {
+        id: 'tc1',
+        staffId: 'staff-a',
+        clockInAt: new Date(yesterday.getTime()).toISOString(),
+        clockOutAt: new Date(yesterday.getTime() + 6 * 3600000).toISOString(),
+      },
+      {
+        id: 'tc2',
+        staffId: 'staff-b',
+        clockInAt: new Date(yesterday.getTime()).toISOString(),
+        clockOutAt: new Date(yesterday.getTime() + 4 * 3600000).toISOString(),
+      },
+    ];
+    data.staff = [
+      { id: 'staff-a', name: 'Alpha' },
+      { id: 'staff-b', name: 'Beta' },
+    ] as never;
+    const report = tipPoolReport(data, 7, now);
+    expect(report.totalTips).toBe(100000);
+    expect(report.totalHours).toBeCloseTo(10);
+    const alpha = report.rows.find((row) => row.staffId === 'staff-a')!;
+    expect(alpha.hoursWorked).toBeCloseTo(6);
+    expect(alpha.share).toBeCloseTo(60000);
+  });
+
+  it('ignores open time entries and out-of-window tips', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        closedAt: new Date(now.getTime() - dayMs).toISOString(),
+        tips: [
+          {
+            id: 't1',
+            amount: 50000,
+            method: 'cash',
+            tenderedAt: new Date(now.getTime() - 30 * dayMs).toISOString(),
+          },
+        ],
+      },
+    ];
+    data.timeClock = [
+      {
+        id: 'tc1',
+        staffId: 'staff-a',
+        clockInAt: new Date(now.getTime() - dayMs).toISOString(),
+      },
+    ];
+    const report = tipPoolReport(data, 7, now);
+    expect(report.totalTips).toBe(0);
+    expect(report.rows).toHaveLength(0);
+  });
+});
+
+describe('autoAcceptableInboxOrders', () => {
+  it('returns only pending orders whose SKUs all resolve', () => {
+    const data = createSeedWorkspace();
+    const sku = data.menuItems.find((item) => item.active)!.sku;
+    data.onlineInbox = [
+      {
+        id: 'in-1',
+        channel: 'webOrder',
+        source: 'web',
+        customerName: 'A',
+        note: '',
+        lines: [{ sku, quantity: 1 }],
+        status: 'pending',
+        receivedAt: new Date().toISOString(),
+      },
+      {
+        id: 'in-2',
+        channel: 'webOrder',
+        source: 'web',
+        customerName: 'B',
+        note: '',
+        lines: [{ sku: 'SKU-MISSING', quantity: 1 }],
+        status: 'pending',
+        receivedAt: new Date().toISOString(),
+      },
+      {
+        id: 'in-3',
+        channel: 'webOrder',
+        source: 'web',
+        customerName: 'C',
+        note: '',
+        lines: [{ sku, quantity: 1 }],
+        status: 'accepted',
+        receivedAt: new Date().toISOString(),
+      },
+    ];
+    const rows = autoAcceptableInboxOrders(data);
+    expect(rows.map((row) => row.id)).toEqual(['in-1']);
+  });
+});
+
+describe('dayDigest', () => {
+  it('summarizes the day and computes prior-day delta', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    const line = { ...base.lines[0], quantity: 2, unitPrice: 25000, modifiers: [], discountAmount: 0 };
+    data.orders = [
+      {
+        ...base,
+        id: 'today-1',
+        closedAt: new Date(now.getTime() - 3600000).toISOString(),
+        lines: [line],
+        discountAmount: 0,
+        serviceChargeRate: 0,
+        tips: [{ id: 't1', amount: 5000, method: 'cash', tenderedAt: new Date(now.getTime() - 3600000).toISOString() }],
+      },
+      {
+        ...base,
+        id: 'yesterday-1',
+        closedAt: new Date(now.getTime() - dayMs - 3600000).toISOString(),
+        lines: [{ ...line, quantity: 1 }],
+        discountAmount: 0,
+        serviceChargeRate: 0,
+      },
+    ];
+    const digest = dayDigest(data.orders, now);
+    expect(digest.orderCount).toBe(1);
+    expect(digest.comparisonOrderCount).toBe(1);
+    expect(digest.tips).toBe(5000);
+    expect(digest.itemsSold).toBe(2);
+    expect(digest.netSales).toBeGreaterThan(0);
+    expect(digest.salesDeltaPercent).not.toBeNull();
+    expect(digest.salesDeltaPercent).toBeGreaterThan(0);
   });
 });

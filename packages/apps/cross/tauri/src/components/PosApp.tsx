@@ -47,6 +47,9 @@ import {
   stockDepletion,
   usageVariance,
   lossControlReport,
+  tipPoolReport,
+  autoAcceptableInboxOrders,
+  dayDigest,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -865,6 +868,63 @@ const activeTicketCount = data.orders.reduce(
             detail="Ingredients at or below reorder point"
           />
         </div>
+        {(() => {
+          const digest = dayDigest(data.orders, now);
+          return (
+            <Card>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <div>
+                  <h2 className="text-lg font-black">Today</h2>
+                  <p className="text-base-content/50 text-xs">
+                    versus yesterday
+                  </p>
+                </div>
+                <div>
+                  <p className="text-base-content/50 text-xs">Net sales</p>
+                  <p className="font-mono text-lg font-black">
+                    {formatVnd(digest.netSales)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-base-content/50 text-xs">Orders</p>
+                  <p className="font-mono text-lg font-black">
+                    {digest.orderCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-base-content/50 text-xs">Average ticket</p>
+                  <p className="font-mono text-lg font-black">
+                    {formatVnd(Math.round(digest.averageTicket))}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-base-content/50 text-xs">Items sold</p>
+                  <p className="font-mono text-lg font-black">
+                    {digest.itemsSold}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-base-content/50 text-xs">Tips</p>
+                  <p className="font-mono text-lg font-black">
+                    {formatVnd(digest.tips)}
+                  </p>
+                </div>
+                {digest.salesDeltaPercent !== null ? (
+                  <span
+                    className={cx(
+                      'badge ml-auto',
+                      digest.salesDeltaPercent >= 0
+                        ? 'badge-success'
+                        : 'badge-error'
+                    )}>
+                    {digest.salesDeltaPercent >= 0 ? '+' : ''}
+                    {digest.salesDeltaPercent.toFixed(0)}% vs yesterday
+                  </span>
+                ) : null}
+              </div>
+            </Card>
+          );
+        })()}
         <div className="grid gap-5 xl:grid-cols-3">
           <Card className="xl:col-span-2">
             <div className="flex items-center justify-between gap-3">
@@ -2993,7 +3053,27 @@ const activeTicketCount = data.orders.reduce(
           <Card>
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-black">Review queue</h2>
-              <span className="badge badge-neutral">{pending.length} pending</span>
+              <div className="flex items-center gap-2">
+                {(() => {
+                  const acceptable = autoAcceptableInboxOrders(data);
+                  if (acceptable.length === 0) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-xs"
+                      onClick={() =>
+                        run(() => {
+                          for (const entry of acceptable) {
+                            pos.acceptOnlineOrder(entry.id);
+                          }
+                        }, `Auto-accepted ${acceptable.length} order${acceptable.length === 1 ? '' : 's'}.`)
+                      }>
+                      Auto-accept {acceptable.length} clean
+                    </button>
+                  );
+                })()}
+                <span className="badge badge-neutral">{pending.length} pending</span>
+              </div>
             </div>
             {pending.length === 0 ? (
               <div className="mt-4">
@@ -6128,6 +6208,53 @@ const activeTicketCount = data.orders.reduce(
                     </tbody>
                   </table>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Tip pool — last 7 days</h2>
+            {(() => {
+              const report = tipPoolReport(data, 7, now);
+              if (report.rows.length === 0 || report.totalTips === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    {report.totalTips === 0
+                      ? 'No tips recorded in the window.'
+                      : 'No clocked hours in the window.'}
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    {formatVnd(report.totalTips)} pooled across{' '}
+                    {report.totalHours.toFixed(1)} clocked hours.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Staff</th>
+                          <th className="text-right">Hours</th>
+                          <th className="text-right">Share</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.rows.map((row) => (
+                          <tr key={row.staffId}>
+                            <td className="font-bold">{row.staffName}</td>
+                            <td className="text-right font-mono">
+                              {row.hoursWorked.toFixed(1)}
+                            </td>
+                            <td className="text-right font-mono font-bold">
+                              {formatVnd(Math.round(row.share))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               );
             })()}
           </Card>

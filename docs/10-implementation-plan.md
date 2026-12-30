@@ -122,3 +122,6 @@
 85. ~~stock depletion forecast~~ (done: days-of-stock remaining per ingredient at trailing-14-day usage velocity)
 86. ~~usage variance~~ (done: theoretical recipe consumption vs recorded usage — over/under-use control report)
 87. ~~loss control audit~~ (done: per-operator void/refund/discount exposure table)
+88. ~~tip pooling~~ (done: pooled tips distributed pro-rata to clocked hours over a 7-day window)
+89. ~~inbox auto-accept~~ (done: one-click acceptance of online orders whose SKUs all resolve to sellable items)
+90. ~~today digest~~ (done: morning briefing strip on the overview — sales, orders, ticket size, items, tips vs yesterday)

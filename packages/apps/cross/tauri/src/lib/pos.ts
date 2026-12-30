@@ -4,6 +4,7 @@ import type {
   KitchenStation,
   LineStatus,
   MenuItem,
+  OnlineInboxOrder,
   Order,
   OrderChannel,
   OrderLine,
@@ -2313,4 +2314,131 @@ export function lossControlReport(
       (row) => row.voids > 0 || row.refunds > 0 || row.discounts > 0
     )
     .sort((a, b) => b.voidValue + b.refundValue - (a.voidValue + a.refundValue));
+}
+
+export interface TipPoolRow {
+  staffId: string;
+  staffName: string;
+  hoursWorked: number;
+  share: number;
+}
+
+/**
+ * Pools tips from completed orders and distributes them proportionally to
+ * clocked hours — the classic tip-pooling arrangement.
+ */
+export function tipPoolReport(
+  data: WorkspaceData,
+  sinceDays = 7,
+  now: Date = new Date()
+): { totalTips: number; totalHours: number; rows: TipPoolRow[] } {
+  const since = new Date(now.getTime() - sinceDays * 24 * 60 * 60 * 1000);
+  let totalTips = 0;
+  for (const order of data.orders) {
+    if (order.status !== 'completed') continue;
+    for (const tip of order.tips ?? []) {
+      if (new Date(tip.tenderedAt) < since) continue;
+      totalTips += tip.amount;
+    }
+  }
+  const hoursByStaff = new Map<string, number>();
+  for (const entry of data.timeClock ?? []) {
+    if (!entry.clockOutAt) continue;
+    const clockIn = new Date(entry.clockInAt);
+    if (clockIn < since) continue;
+    const hours =
+      (new Date(entry.clockOutAt).getTime() - clockIn.getTime()) / 3600000;
+    hoursByStaff.set(
+      entry.staffId,
+      (hoursByStaff.get(entry.staffId) ?? 0) + hours
+    );
+  }
+  const totalHours = [...hoursByStaff.values()].reduce(
+    (sum, hours) => sum + hours,
+    0
+  );
+  const rows: TipPoolRow[] = [...hoursByStaff.entries()]
+    .map(([staffId, hoursWorked]) => ({
+      staffId,
+      staffName:
+        data.staff?.find((member) => member.id === staffId)?.name ?? staffId,
+      hoursWorked,
+      share: totalHours > 0 ? (totalTips * hoursWorked) / totalHours : 0,
+    }))
+    .sort((a, b) => b.hoursWorked - a.hoursWorked);
+  return { totalTips, totalHours, rows };
+}
+
+/** Inbox orders whose SKUs all resolve to sellable items — safe to auto-accept. */
+export function autoAcceptableInboxOrders(
+  data: WorkspaceData
+): OnlineInboxOrder[] {
+  return (data.onlineInbox ?? []).filter((inboxOrder) => {
+    if (inboxOrder.status !== 'pending') return false;
+    if (inboxOrder.lines.length === 0) return false;
+    return inboxOrder.lines.every((line) => {
+      const item = data.menuItems.find(
+        (candidate) => candidate.sku.toLowerCase() === line.sku.toLowerCase()
+      );
+      return item && item.active && isItemAvailableAt(item, new Date());
+    });
+  });
+}
+
+export interface DayDigest {
+  netSales: number;
+  orderCount: number;
+  averageTicket: number;
+  itemsSold: number;
+  tips: number;
+  comparisonNetSales: number;
+  comparisonOrderCount: number;
+  salesDeltaPercent: number | null;
+}
+
+/** Sales digest for a single day, with the prior day as comparison. */
+export function dayDigest(
+  orders: Order[],
+  day: Date = new Date()
+): DayDigest {
+  const startOfDay = new Date(day);
+  startOfDay.setHours(0, 0, 0, 0);
+  const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
+  const startOfPrior = new Date(startOfDay.getTime() - 24 * 60 * 60 * 1000);
+  const inWindow = (order: Order, start: Date, end: Date) => {
+    if (order.status !== 'completed') return false;
+    const closed = new Date(order.closedAt ?? order.openedAt);
+    return closed >= start && closed < end;
+  };
+  const summarize = (start: Date, end: Date) => {
+    const windowOrders = orders.filter((order) => inWindow(order, start, end));
+    let netSales = 0;
+    let itemsSold = 0;
+    let tips = 0;
+    for (const order of windowOrders) {
+      const totals = calculateOrderTotals(order);
+      netSales += totals.total;
+      tips += (order.tips ?? []).reduce((sum, tip) => sum + tip.amount, 0);
+      for (const line of order.lines) {
+        if (line.status !== 'cancelled') itemsSold += line.quantity;
+      }
+    }
+    return { netSales, orderCount: windowOrders.length, itemsSold, tips };
+  };
+  const today = summarize(startOfDay, endOfDay);
+  const prior = summarize(startOfPrior, startOfDay);
+  return {
+    netSales: today.netSales,
+    orderCount: today.orderCount,
+    averageTicket:
+      today.orderCount > 0 ? today.netSales / today.orderCount : 0,
+    itemsSold: today.itemsSold,
+    tips: today.tips,
+    comparisonNetSales: prior.netSales,
+    comparisonOrderCount: prior.orderCount,
+    salesDeltaPercent:
+      prior.netSales > 0
+        ? ((today.netSales - prior.netSales) / prior.netSales) * 100
+        : null,
+  };
 }
