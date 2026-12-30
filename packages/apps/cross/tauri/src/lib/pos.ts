@@ -2442,3 +2442,119 @@ export function dayDigest(
         : null,
   };
 }
+
+export interface LaborEfficiencyRow {
+  staffId: string;
+  staffName: string;
+  hoursWorked: number;
+  netSales: number;
+  salesPerHour: number;
+  checks: number;
+}
+
+/** Net sales per clocked hour per operator — staffing efficiency over 7 days. */
+export function laborEfficiency(
+  data: WorkspaceData,
+  sinceDays = 7,
+  now: Date = new Date()
+): LaborEfficiencyRow[] {
+  const since = new Date(now.getTime() - sinceDays * 24 * 60 * 60 * 1000);
+  const hoursByStaff = new Map<string, number>();
+  for (const entry of data.timeClock ?? []) {
+    if (!entry.clockOutAt) continue;
+    if (new Date(entry.clockInAt) < since) continue;
+    const hours =
+      (new Date(entry.clockOutAt).getTime() -
+        new Date(entry.clockInAt).getTime()) /
+      3600000;
+    hoursByStaff.set(
+      entry.staffId,
+      (hoursByStaff.get(entry.staffId) ?? 0) + hours
+    );
+  }
+  const salesByStaff = new Map<string, { netSales: number; checks: number }>();
+  for (const order of data.orders) {
+    if (order.status !== 'completed' || !order.staffId) continue;
+    if (new Date(order.closedAt ?? order.openedAt) < since) continue;
+    const row = salesByStaff.get(order.staffId) ?? { netSales: 0, checks: 0 };
+    row.netSales += calculateOrderTotals(order).total;
+    row.checks += 1;
+    salesByStaff.set(order.staffId, row);
+  }
+  const staffIds = new Set([...hoursByStaff.keys(), ...salesByStaff.keys()]);
+  return [...staffIds]
+    .map((staffId) => {
+      const hoursWorked = hoursByStaff.get(staffId) ?? 0;
+      const sales = salesByStaff.get(staffId) ?? { netSales: 0, checks: 0 };
+      return {
+        staffId,
+        staffName:
+          data.staff?.find((member) => member.id === staffId)?.name ?? staffId,
+        hoursWorked,
+        netSales: sales.netSales,
+        salesPerHour: hoursWorked > 0 ? sales.netSales / hoursWorked : 0,
+        checks: sales.checks,
+      };
+    })
+    .sort((a, b) => b.salesPerHour - a.salesPerHour);
+}
+
+export interface PrepListRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  averageDailyUsage: number;
+  suggestedPrep: number;
+  onHand: number;
+  shortfall: number;
+}
+
+/**
+ * Tomorrow's prep list: average ingredient usage on the same weekday across
+ * the trailing 4 weeks, minus what is already on hand.
+ */
+export function prepList(
+  data: WorkspaceData,
+  forDate: Date = new Date()
+): PrepListRow[] {
+  const weekday = forDate.getDay();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const windowStart = forDate.getTime() - 28 * dayMs;
+  let matchingDays = 0;
+  const seenDays = new Set<string>();
+  const usageByIngredient = new Map<string, number>();
+  for (const order of data.orders) {
+    if (order.status !== 'completed') continue;
+    const closed = new Date(order.closedAt ?? order.openedAt);
+    if (closed.getDay() !== weekday) continue;
+    if (closed.getTime() < windowStart || closed.getTime() > forDate.getTime())
+      continue;
+    seenDays.add(closed.toISOString().slice(0, 10));
+    const usage = usageForOrder(order, data.menuItems);
+    for (const [ingredientId, quantity] of Object.entries(usage)) {
+      usageByIngredient.set(
+        ingredientId,
+        (usageByIngredient.get(ingredientId) ?? 0) + quantity
+      );
+    }
+  }
+  matchingDays = Math.max(seenDays.size, 1);
+  return [...usageByIngredient.entries()]
+    .map(([ingredientId, totalUsage]) => {
+      const ingredient = data.ingredients.find(
+        (candidate) => candidate.id === ingredientId
+      );
+      const averageDailyUsage = totalUsage / matchingDays;
+      const onHand = ingredient?.onHand ?? 0;
+      return {
+        ingredientId,
+        name: ingredient?.name ?? ingredientId,
+        unit: ingredient?.unit ?? '',
+        averageDailyUsage,
+        suggestedPrep: averageDailyUsage,
+        onHand,
+        shortfall: Math.max(0, averageDailyUsage - onHand),
+      };
+    })
+    .sort((a, b) => b.averageDailyUsage - a.averageDailyUsage);
+}

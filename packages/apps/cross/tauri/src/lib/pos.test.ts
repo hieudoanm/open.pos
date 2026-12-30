@@ -73,6 +73,8 @@ import {
   tipPoolReport,
   autoAcceptableInboxOrders,
   dayDigest,
+  laborEfficiency,
+  prepList,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2567,5 +2569,96 @@ describe('dayDigest', () => {
     expect(digest.netSales).toBeGreaterThan(0);
     expect(digest.salesDeltaPercent).not.toBeNull();
     expect(digest.salesDeltaPercent).toBeGreaterThan(0);
+  });
+});
+
+describe('laborEfficiency', () => {
+  it('computes sales per clocked hour', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        staffId: 'staff-a',
+        closedAt: new Date(now.getTime() - dayMs).toISOString(),
+      },
+    ];
+    data.timeClock = [
+      {
+        id: 'tc1',
+        staffId: 'staff-a',
+        clockInAt: new Date(now.getTime() - dayMs).toISOString(),
+        clockOutAt: new Date(now.getTime() - dayMs + 5 * 3600000).toISOString(),
+      },
+    ];
+    data.staff = [{ id: 'staff-a', name: 'Alpha' }] as never;
+    const rows = laborEfficiency(data, 7, now);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].hoursWorked).toBeCloseTo(5);
+    expect(rows[0].checks).toBe(1);
+    expect(rows[0].netSales).toBeGreaterThan(0);
+    expect(rows[0].salesPerHour).toBeCloseTo(rows[0].netSales / 5);
+  });
+
+  it('excludes out-of-window entries', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    data.orders = [];
+    data.timeClock = [
+      {
+        id: 'tc1',
+        staffId: 'staff-a',
+        clockInAt: new Date(now.getTime() - 30 * dayMs).toISOString(),
+        clockOutAt: new Date(now.getTime() - 30 * dayMs + 5 * 3600000).toISOString(),
+      },
+    ];
+    expect(laborEfficiency(data, 7, now)).toHaveLength(0);
+  });
+});
+
+describe('prepList', () => {
+  it('averages usage across matching weekdays', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    // find the most recent prior same-weekday date for "now"
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const oneWeekAgo = new Date(now.getTime() - 7 * dayMs);
+    const twoWeeksAgo = new Date(now.getTime() - 14 * dayMs);
+    data.orders = [
+      {
+        ...base,
+        id: 'w1',
+        closedAt: oneWeekAgo.toISOString(),
+        lines: [{ ...base.lines[0], quantity: 4, modifiers: [] }],
+      },
+      {
+        ...base,
+        id: 'w2',
+        closedAt: twoWeeksAgo.toISOString(),
+        lines: [{ ...base.lines[0], quantity: 2, modifiers: [] }],
+      },
+    ];
+    const rows = prepList(data, now);
+    expect(rows.length).toBeGreaterThan(0);
+    const item = data.menuItems.find(
+      (candidate) => candidate.id === base.lines[0].menuItemId
+    )!;
+    if (item.recipe.length > 0) {
+      const row = rows.find(
+        (candidate) => candidate.ingredientId === item.recipe[0].ingredientId
+      )!;
+      // total usage = (4+2) * recipeQty over 2 matching weekdays -> avg x3 qty
+      expect(row.averageDailyUsage).toBeCloseTo(item.recipe[0].quantity * 3);
+    }
+  });
+
+  it('returns empty when no matching weekday sales exist', () => {
+    const data = createSeedWorkspace();
+    data.orders = [];
+    expect(prepList(data, new Date())).toHaveLength(0);
   });
 });

@@ -50,6 +50,8 @@ import {
   tipPoolReport,
   autoAcceptableInboxOrders,
   dayDigest,
+  laborEfficiency,
+  prepList,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -1294,10 +1296,27 @@ const activeTicketCount = data.orders.reduce(
               ) : null}
             </div>
             {selectedOrder ? (
-              <span
-                className={cx('badge', orderBadgeClass(selectedOrder.status))}>
-                {STATUS_LABELS[selectedOrder.status]}
-              </span>
+              <div className="flex flex-col items-end gap-1">
+                <span
+                  className={cx('badge', orderBadgeClass(selectedOrder.status))}>
+                  {STATUS_LABELS[selectedOrder.status]}
+                </span>
+                <button
+                  type="button"
+                  className={cx(
+                    'btn btn-xs',
+                    selectedOrder.rush ? 'btn-error' : 'btn-ghost'
+                  )}
+                  aria-label="Toggle rush"
+                  onClick={() =>
+                    run(
+                      () => pos.toggleOrderRush(selectedOrder.id),
+                      selectedOrder.rush ? 'Rush cleared.' : 'Marked as rush.'
+                    )
+                  }>
+                  {selectedOrder.rush ? 'RUSH' : 'Rush'}
+                </button>
+              </div>
             ) : null}
           </div>
           {selectedOrder && totals ? (
@@ -3813,13 +3832,20 @@ const activeTicketCount = data.orders.reduce(
                             );
                           })()}
                         </div>
-                        <span
-                          className={cx(
-                            'badge badge-sm',
-                            lineBadgeClass(line.status)
-                          )}>
-                          {line.status}
-                        </span>
+                        <div className="flex flex-col items-end gap-1">
+                          <span
+                            className={cx(
+                              'badge badge-sm',
+                              lineBadgeClass(line.status)
+                            )}>
+                            {line.status}
+                          </span>
+                          {order.rush ? (
+                            <span className="badge badge-error badge-sm">
+                              RUSH
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                       {line.note ? (
                         <p className="text-base-content/60 mt-2 text-xs">
@@ -6248,6 +6274,108 @@ const activeTicketCount = data.orders.reduce(
                             </td>
                             <td className="text-right font-mono font-bold">
                               {formatVnd(Math.round(row.share))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Sales per labor hour — 7d</h2>
+            {(() => {
+              const rows = laborEfficiency(data, 7, now);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No clocked hours or attributed sales in the window.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Staff</th>
+                        <th className="text-right">Hours</th>
+                        <th className="text-right">Net sales</th>
+                        <th className="text-right">Per hour</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.staffId}>
+                          <td className="font-bold">{row.staffName}</td>
+                          <td className="text-right font-mono">
+                            {row.hoursWorked.toFixed(1)}
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.netSales)}
+                          </td>
+                          <td className="text-right font-mono font-bold">
+                            {row.hoursWorked > 0
+                              ? formatVnd(Math.round(row.salesPerHour))
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Prep list — this weekday</h2>
+            {(() => {
+              const rows = prepList(data, now).slice(0, 10);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No sales history for this weekday yet.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    Average usage on this weekday over the trailing 4 weeks —
+                    shortfall flags what on-hand stock does not cover.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Ingredient</th>
+                          <th className="text-right">Avg usage</th>
+                          <th className="text-right">On hand</th>
+                          <th className="text-right">Shortfall</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row.ingredientId}>
+                            <td>{row.name}</td>
+                            <td className="text-right font-mono">
+                              {row.averageDailyUsage.toFixed(1)} {row.unit}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.onHand} {row.unit}
+                            </td>
+                            <td className="text-right">
+                              {row.shortfall > 0 ? (
+                                <span className="badge badge-error badge-sm">
+                                  {row.shortfall.toFixed(1)} {row.unit}
+                                </span>
+                              ) : (
+                                <span className="badge badge-success badge-sm">
+                                  covered
+                                </span>
+                              )}
                             </td>
                           </tr>
                         ))}

@@ -125,3 +125,6 @@
 88. ~~tip pooling~~ (done: pooled tips distributed pro-rata to clocked hours over a 7-day window)
 89. ~~inbox auto-accept~~ (done: one-click acceptance of online orders whose SKUs all resolve to sellable items)
 90. ~~today digest~~ (done: morning briefing strip on the overview — sales, orders, ticket size, items, tips vs yesterday)
+91. ~~prep list generator~~ (done: same-weekday average ingredient usage over trailing 4 weeks with on-hand shortfall flags)
+92. ~~sales per labor hour~~ (done: staffing efficiency report joining time-clock hours with attributed net sales)
+93. ~~rush tickets~~ (done: per-check rush toggle surfaced as red RUSH badges on kitchen line cards)

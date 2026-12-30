@@ -2826,3 +2826,33 @@ describe('split checks', () => {
     ).toThrow(/not on this check/);
   });
 });
+
+describe('rush tickets', () => {
+  it('toggles rush on an active order and back', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    act(() => result.current.toggleOrderRush(orderId));
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)?.rush
+    ).toBe(true);
+    act(() => result.current.toggleOrderRush(orderId));
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)?.rush
+    ).toBeUndefined();
+  });
+
+  it('rejects rush on unknown orders', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.toggleOrderRush('order-missing');
+      })
+    ).toThrow();
+  });
+});

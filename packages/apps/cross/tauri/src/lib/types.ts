@@ -130,6 +130,7 @@ export interface Order {
   lines: OrderLine[];
   discountAmount: number;
   serviceChargeRate: number;
+  rush?: boolean;
   deliveryAddress?: string;
   deliveryPhone?: string;
   driverName?: string;

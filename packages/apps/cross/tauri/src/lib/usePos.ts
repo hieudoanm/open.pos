@@ -165,6 +165,7 @@ export interface PosState {
     lineIds: string[],
     targetOrderId?: string
   ) => string;
+  toggleOrderRush: (orderId: string) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
   closeShift: (
@@ -1553,6 +1554,21 @@ export function usePos(): PosState {
         };
         return { ...next, tables: syncTables(next) };
       });
+    },
+    [data]
+  );
+
+  const toggleOrderRush = useCallback(
+    (orderId: string) => {
+      requireActiveOrder(data, orderId);
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, rush: candidate.rush ? undefined : true }
+            : candidate
+        ),
+      }));
     },
     [data]
   );
@@ -3051,6 +3067,7 @@ export function usePos(): PosState {
     cancelOrder,
     mergeOrders,
     moveOrderLines,
+    toggleOrderRush,
     transferOrder,
     openShift,
     closeShift,
