@@ -567,6 +567,22 @@ export function loyaltyPointsForTotal(total: number): number {
   return Math.floor(total / 100_000);
 }
 
+/** Earn-rate multiplier by loyalty tier — rewarding regulars accelerates. */
+export function loyaltyMultiplierForTier(
+  tier: 'new' | 'regular' | 'vip'
+): number {
+  if (tier === 'vip') return 1.5;
+  if (tier === 'regular') return 1.25;
+  return 1;
+}
+
+export function loyaltyPointsEarned(
+  total: number,
+  tier: 'new' | 'regular' | 'vip'
+): number {
+  return Math.floor(loyaltyPointsForTotal(total) * loyaltyMultiplierForTier(tier));
+}
+
 export const LOYALTY_POINT_VALUE = 10_000;
 
 export function paymentLabel(method: Payment['method']): string {

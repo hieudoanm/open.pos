@@ -131,3 +131,6 @@
 94. ~~vat summary~~ (done: per-rate taxable sales and VAT collected with exact order-level discount allocation)
 95. ~~course firing~~ (done: course numbers 1–5 on lines, per-course fire buttons, course badges in register and kitchen)
 96. ~~no-sale drawer audit~~ (done: reason-required no-sale cash events, counted in shift metrics and surfaced in Z-reports)
+97. ~~loyalty tier multipliers~~ (done: regular 1.25×, vip 1.5× earn rates applied at accrual)
+98. ~~ready-time estimates~~ (done: predicted ready clock-time on in-flight kitchen lines from prep targets)
+99. ~~blind close~~ (done: optional hiding of expected cash until the shift is counted — profile setting, masking on dashboard and reports)

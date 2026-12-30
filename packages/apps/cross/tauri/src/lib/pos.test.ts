@@ -76,6 +76,8 @@ import {
   laborEfficiency,
   prepList,
   vatSummary,
+  loyaltyPointsEarned,
+  loyaltyMultiplierForTier,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2736,5 +2738,17 @@ describe('vatSummary', () => {
     // netTotal 150k; line1 net 100k -> discounted 90k; line2 -> 45k; total taxable 135k
     expect(ten.taxableSales).toBeCloseTo(135000);
     expect(ten.vatCollected).toBe(9000 + 4500);
+  });
+});
+
+describe('loyalty tier multipliers', () => {
+  it('multiplies earned points by tier', () => {
+    expect(loyaltyPointsEarned(200000, 'new')).toBe(2);
+    expect(loyaltyPointsEarned(200000, 'regular')).toBe(2);
+    expect(loyaltyPointsEarned(400000, 'regular')).toBe(5);
+    expect(loyaltyPointsEarned(400000, 'vip')).toBe(6);
+    expect(loyaltyMultiplierForTier('new')).toBe(1);
+    expect(loyaltyMultiplierForTier('regular')).toBe(1.25);
+    expect(loyaltyMultiplierForTier('vip')).toBe(1.5);
   });
 });

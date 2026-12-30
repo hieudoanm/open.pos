@@ -1016,7 +1016,9 @@ const activeTicketCount = data.orders.reduce(
                   <div className="flex justify-between">
                     <dt className="text-base-content/50">Expected cash</dt>
                     <dd className="font-mono">
-                      {formatVnd(shift.expectedCash)}
+                      {data.restaurant.blindClose
+                        ? '••••••'
+                        : formatVnd(shift.expectedCash)}
                     </dd>
                   </div>
                 </dl>
@@ -3848,24 +3850,38 @@ const activeTicketCount = data.orders.reduce(
                           </p>
                           {(() => {
                             const minutes = lineAgeMinutes(line, order, now);
-                            const age = kitchenAgeClass(
-                              minutes,
-                              data.menuItems.find(
-                                (item) => item.id === line.menuItemId
-                              )?.targetPrepMinutes
-                            );
+                            const target = data.menuItems.find(
+                              (item) => item.id === line.menuItemId
+                            )?.targetPrepMinutes;
+                            const age = kitchenAgeClass(minutes, target);
+                            const estimate = target ?? 8;
+                            const readyAt = line.sentAt
+                              ? new Date(
+                                  new Date(line.sentAt).getTime() +
+                                    estimate * 60000
+                                )
+                              : null;
                             return (
-                              <span
-                                className={cx(
-                                  'badge badge-sm mt-1',
-                                  age === 'late'
-                                    ? 'badge-error'
-                                    : age === 'aging'
-                                      ? 'badge-warning'
-                                      : 'badge-ghost'
-                                )}>
-                                {minutes} min
-                              </span>
+                              <>
+                                <span
+                                  className={cx(
+                                    'badge badge-sm mt-1',
+                                    age === 'late'
+                                      ? 'badge-error'
+                                      : age === 'aging'
+                                        ? 'badge-warning'
+                                        : 'badge-ghost'
+                                  )}>
+                                  {minutes} min
+                                </span>
+                                {readyAt &&
+                                (line.status === 'sent' ||
+                                  line.status === 'preparing') ? (
+                                  <span className="text-base-content/45 ml-1 font-mono text-xs">
+                                    ready ~{formatTime(readyAt.toISOString())}
+                                  </span>
+                                ) : null}
+                              </>
                             );
                           })()}
                         </div>
@@ -5407,8 +5423,16 @@ const activeTicketCount = data.orders.reduce(
           />
           <MetricCard
             label="Cash expected"
-            value={formatVnd(shift?.expectedCash ?? 0)}
-            detail="Opening cash plus cash payments"
+            value={
+              data.restaurant.blindClose && currentShift
+                ? '••••••'
+                : formatVnd(shift?.expectedCash ?? 0)
+            }
+            detail={
+              data.restaurant.blindClose && currentShift
+                ? 'Hidden — blind close is enabled'
+                : 'Opening cash plus cash payments'
+            }
           />
           <MetricCard
             label="Orders"
@@ -7228,6 +7252,7 @@ const activeTicketCount = data.orders.reduce(
                     receiptFooter: String(
                       form.get('receiptFooter') ?? ''
                     ).trim(),
+                    blindClose: form.get('blindClose') === 'on',
                   }),
                 'Profile updated.'
               );
@@ -7271,6 +7296,16 @@ const activeTicketCount = data.orders.reduce(
                 defaultValue={data.restaurant.receiptFooter ?? ''}
                 key={`footer-${data.restaurant.receiptFooter ?? ''}`}
               />
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                name="blindClose"
+                defaultChecked={data.restaurant.blindClose ?? false}
+                key={`blind-${data.restaurant.blindClose ?? false}`}
+              />
+              Blind close — hide expected cash until the shift is counted
             </label>
             <button className="btn btn-primary btn-sm" type="submit">
               Save profile

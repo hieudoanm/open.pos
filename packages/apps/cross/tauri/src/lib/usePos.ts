@@ -13,6 +13,7 @@ import {
   isWorkspaceData,
   LOYALTY_POINT_VALUE,
   loyaltyPointsForTotal,
+  loyaltyPointsEarned,
   makeId,
   nextLineStatus,
   applicablePromotions,
@@ -175,7 +176,7 @@ export interface PosState {
     cashCounts?: { denomination: number; count: number }[]
   ) => void;
   updateRestaurantProfile: (
-    patch: Partial<Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter'>>
+    patch: Partial<Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter' | 'blindClose'>>
   ) => void;
   receiveStock: (
     ingredientId: string,
@@ -1370,7 +1371,7 @@ export function usePos(): PosState {
               points: Math.max(
                 0,
                 customer.points +
-                  loyaltyPointsForTotal(totals.total) -
+                  loyaltyPointsEarned(totals.total, customer.tier) -
                   pointsSpent
               ),
               tier:
@@ -1783,7 +1784,10 @@ export function usePos(): PosState {
   const updateRestaurantProfile = useCallback(
     (
       patch: Partial<
-        Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter'>
+        Pick<
+          RestaurantProfile,
+          'name' | 'address' | 'phone' | 'receiptFooter' | 'blindClose'
+        >
       >
     ) => {
       if (patch.name !== undefined && !patch.name.trim())

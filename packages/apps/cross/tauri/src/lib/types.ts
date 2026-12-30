@@ -257,6 +257,7 @@ export interface RestaurantProfile {
   serviceChargeByChannel?: ServiceChargeByChannel;
   defaultVatRate: number;
   receiptFooter?: string;
+  blindClose?: boolean;
 }
 
 export interface WorkspaceData {

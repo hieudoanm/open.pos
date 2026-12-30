@@ -2,7 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { usePos } from './usePos';
-import { calculateOrderTotals, shiftMetrics } from './pos';
+import { calculateOrderTotals, shiftMetrics,
+  loyaltyPointsEarned,
+} from './pos';
 
 async function setup() {
   const view = renderHook(() => usePos());
@@ -2952,5 +2954,50 @@ describe('no-sale drawer events', () => {
         });
       })
     ).toThrow(/reason is required/);
+  });
+});
+
+describe('tier-multiplied loyalty accrual', () => {
+  it('earns multiplied points matching the customer tier on close', async () => {
+    const { result } = await setup();
+    const before = result.current.data.customers.find(
+      (customer) => customer.id === 'customer-mai'
+    )!;
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'takeaway',
+        customerId: 'customer-mai',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30']);
+    });
+    const pending = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    const totals = calculateOrderTotals(pending);
+    act(() => result.current.sendOrder(orderId));
+    for (let step = 0; step < 3; step++) {
+      act(() =>
+        result.current.advanceLine(
+          orderId,
+          result.current.data.orders.find((order) => order.id === orderId)!
+            .lines[0].id
+        )
+      );
+    }
+    act(() => {
+      result.current.addPayment(orderId, 'cash', totals.total);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    const after = result.current.data.customers.find(
+      (customer) => customer.id === 'customer-mai'
+    )!;
+    expect(after.points - before.points).toBe(
+      loyaltyPointsEarned(totals.total, before.tier)
+    );
   });
 });
