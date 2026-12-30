@@ -48,6 +48,8 @@ export interface RecipeLine {
 
 export interface MenuItem {
   soldOut?: boolean;
+  targetPrepMinutes?: number;
+  channelPrices?: Partial<Record<OrderChannel, number>>;
   id: string;
   sku: string;
   name: string;

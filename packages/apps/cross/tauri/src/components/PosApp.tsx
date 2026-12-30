@@ -35,6 +35,7 @@ import {
 
 import {
   buildLossReport,
+  expiryState,
   staffPerformance,
   tableTurnReport,
   itemsReportCsv,
@@ -451,6 +452,7 @@ export default function PosApp() {
   const [inventoryQuantity, setInventoryQuantity] = useState('');
   const [inventoryUnitCost, setInventoryUnitCost] = useState('');
   const [inventoryNote, setInventoryNote] = useState('');
+  const [inventoryExpiry, setInventoryExpiry] = useState('');
   const [wasteIngredientId, setWasteIngredientId] = useState(
     data.ingredients[0]?.id ?? ''
   );
@@ -2478,6 +2480,89 @@ const activeTicketCount = data.orders.reduce(
                           }
                         }}
                       />
+                      <div className="mt-1 flex items-center gap-1">
+                        <input
+                          className="input input-bordered input-xs w-14 text-right font-mono"
+                          type="number"
+                          min="0"
+                          placeholder="TO"
+                          title="Takeaway price override"
+                          aria-label={`${item.name} takeaway price`}
+                          defaultValue={item.channelPrices?.takeaway ?? ''}
+                          key={`${item.id}-to-${item.channelPrices?.takeaway ?? ''}`}
+                          onBlur={(event) => {
+                            const raw = event.target.value;
+                            const value = raw === '' ? undefined : Number(raw);
+                            if (
+                              value !== item.channelPrices?.takeaway &&
+                              !(value === undefined && !item.channelPrices?.takeaway)
+                            ) {
+                              run(
+                                () =>
+                                  pos.updateMenuItem(item.id, {
+                                    channelPrices: {
+                                      ...item.channelPrices,
+                                      takeaway: value,
+                                    },
+                                  }),
+                                'Takeaway price updated.'
+                              );
+                            }
+                          }}
+                        />
+                        <input
+                          className="input input-bordered input-xs w-14 text-right font-mono"
+                          type="number"
+                          min="0"
+                          placeholder="DL"
+                          title="Delivery price override"
+                          aria-label={`${item.name} delivery price`}
+                          defaultValue={item.channelPrices?.delivery ?? ''}
+                          key={`${item.id}-dl-${item.channelPrices?.delivery ?? ''}`}
+                          onBlur={(event) => {
+                            const raw = event.target.value;
+                            const value = raw === '' ? undefined : Number(raw);
+                            if (
+                              value !== item.channelPrices?.delivery &&
+                              !(value === undefined && !item.channelPrices?.delivery)
+                            ) {
+                              run(
+                                () =>
+                                  pos.updateMenuItem(item.id, {
+                                    channelPrices: {
+                                      ...item.channelPrices,
+                                      delivery: value,
+                                    },
+                                  }),
+                                'Delivery price updated.'
+                              );
+                            }
+                          }}
+                        />
+                        <input
+                          className="input input-bordered input-xs w-14 text-right font-mono"
+                          type="number"
+                          min="1"
+                          placeholder="prep"
+                          title="Target prep minutes"
+                          aria-label={`${item.name} target prep minutes`}
+                          defaultValue={item.targetPrepMinutes ?? ''}
+                          key={`${item.id}-prep-${item.targetPrepMinutes ?? ''}`}
+                          onBlur={(event) => {
+                            const raw = event.target.value;
+                            const value = raw === '' ? undefined : Number(raw);
+                            if (value !== item.targetPrepMinutes) {
+                              run(
+                                () =>
+                                  pos.updateMenuItem(item.id, {
+                                    targetPrepMinutes: value,
+                                  }),
+                                'Prep target updated.'
+                              );
+                            }
+                          }}
+                        />
+                      </div>
                     </td>
                     <td>
                       <div className="flex items-center gap-1">
@@ -3369,7 +3454,12 @@ const activeTicketCount = data.orders.reduce(
                           </p>
                           {(() => {
                             const minutes = lineAgeMinutes(line, order, now);
-                            const age = kitchenAgeClass(minutes);
+                            const age = kitchenAgeClass(
+                              minutes,
+                              data.menuItems.find(
+                                (item) => item.id === line.menuItemId
+                              )?.targetPrepMinutes
+                            );
                             return (
                               <span
                                 className={cx(
@@ -3446,12 +3536,14 @@ const activeTicketCount = data.orders.reduce(
             inventoryIngredientId,
             Number(inventoryQuantity),
             Number(inventoryUnitCost),
-            inventoryNote
+            inventoryNote,
+            inventoryExpiry || undefined
           ),
         'Stock received.'
       );
       setInventoryQuantity('');
       setInventoryNote('');
+      setInventoryExpiry('');
     };
     return (
       <>
@@ -3490,7 +3582,27 @@ const activeTicketCount = data.orders.reduce(
                     <td className="text-right font-mono">
                       {formatVnd(item.unitCost)}
                     </td>
-                    <td>{item.expiryDate ?? '—'}</td>
+                    <td>
+                      {item.expiryDate ?? '—'}
+                      {(() => {
+                        const state = expiryState(item.expiryDate);
+                        if (state === 'expired') {
+                          return (
+                            <span className="badge badge-error badge-sm ml-1">
+                              expired
+                            </span>
+                          );
+                        }
+                        if (state === 'expiring') {
+                          return (
+                            <span className="badge badge-warning badge-sm ml-1">
+                              ≤7 days
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </td>
                     <td>
                       {item.onHand <= item.reorderPoint ? (
                         <span className="badge badge-warning badge-sm">
@@ -3543,6 +3655,14 @@ const activeTicketCount = data.orders.reduce(
                 placeholder="Supplier note"
                 value={inventoryNote}
                 onChange={(event) => setInventoryNote(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                type="date"
+                aria-label="Batch expiry date"
+                title="Batch expiry (optional)"
+                value={inventoryExpiry}
+                onChange={(event) => setInventoryExpiry(event.target.value)}
               />
               <button className="btn btn-primary btn-sm w-full" type="submit">
                 Receive

@@ -2202,3 +2202,112 @@ describe('duplicateOrder', () => {
     );
   });
 });
+
+describe('expiry tracking', () => {
+  it('records expiry dates when receiving stock', async () => {
+    const { result } = await setup();
+    const ingredient = result.current.data.ingredients[0];
+    act(() => {
+      result.current.receiveStock(
+        ingredient.id,
+        500,
+        ingredient.unitCost,
+        'Batch receipt',
+        '2027-03-15'
+      );
+    });
+    expect(
+      result.current.data.ingredients.find((i) => i.id === ingredient.id)
+        ?.expiryDate
+    ).toBe('2027-03-15');
+  });
+
+  it('rejects invalid expiry dates', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.receiveStock(
+          result.current.data.ingredients[0].id,
+          500,
+          100,
+          'note',
+          'garbage'
+        );
+      })
+    ).toThrow();
+  });
+});
+
+describe('channel price overrides', () => {
+  it('uses takeaway override price when creating lines', async () => {
+    const { result } = await setup();
+    const item = result.current.data.menuItems.find(
+      (entry) => entry.id === 'menu-flan'
+    )!;
+    act(() => {
+      result.current.updateMenuItem(item.id, {
+        channelPrices: { takeaway: item.price + 5000 },
+      });
+    });
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, item.id, 1);
+    });
+    const line = result.current.data.orders
+      .find((order) => order.id === orderId)
+      ?.lines.at(-1);
+    expect(line?.unitPrice).toBe(item.price + 5000);
+  });
+
+  it('uses base price for dine-in even with overrides', async () => {
+    const { result } = await setup();
+    const item = result.current.data.menuItems.find(
+      (entry) => entry.id === 'menu-flan'
+    )!;
+    act(() => {
+      result.current.updateMenuItem(item.id, {
+        channelPrices: { takeaway: item.price + 5000 },
+      });
+    });
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, item.id, 1);
+    });
+    const line = result.current.data.orders
+      .find((order) => order.id === orderId)
+      ?.lines.at(-1);
+    expect(line?.unitPrice).toBe(item.price);
+  });
+
+  it('rejects negative channel price overrides', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+          channelPrices: { takeaway: -100 },
+        });
+      })
+    ).toThrow();
+  });
+
+  it('persists prep targets on menu items', async () => {
+    const { result } = await setup();
+    const item = result.current.data.menuItems[0];
+    act(() => {
+      result.current.updateMenuItem(item.id, { targetPrepMinutes: 12 });
+    });
+    expect(
+      result.current.data.menuItems.find((i) => i.id === item.id)
+        ?.targetPrepMinutes
+    ).toBe(12);
+  });
+});

@@ -25,6 +25,7 @@ import {
   validateOrder,
   validatePurchaseOrderDraft,
   weightedAverageCost,
+  priceForChannel,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type {
@@ -161,7 +162,8 @@ export interface PosState {
     ingredientId: string,
     quantity: number,
     unitCost: number,
-    note: string
+    note: string,
+    expiryDate?: string
   ) => void;
   createCustomer: (input: {
     name: string;
@@ -193,6 +195,9 @@ export interface PosState {
         | 'active'
         | 'availableFrom'
         | 'availableTo'
+        | 'soldOut'
+        | 'targetPrepMinutes'
+        | 'channelPrices'
       >
     >
   ) => void;
@@ -470,7 +475,7 @@ export function usePos(): PosState {
         name: item.name,
         station: item.station,
         quantity,
-        unitPrice: item.price,
+        unitPrice: priceForChannel(item, order.channel),
         vatRate: item.vatRate,
         modifiers,
         note,
@@ -1552,7 +1557,8 @@ export function usePos(): PosState {
       ingredientId: string,
       quantity: number,
       unitCost: number,
-      note: string
+      note: string,
+      expiryDate?: string
     ) => {
       if (
         !data.ingredients.some((ingredient) => ingredient.id === ingredientId)
@@ -1563,6 +1569,9 @@ export function usePos(): PosState {
         throw new Error('Received quantity must be positive.');
       }
       if (unitCost < 0) throw new Error('Unit cost cannot be negative.');
+      if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+        throw new Error('Expiry date must use YYYY-MM-DD format.');
+      }
       const movement: StockMovement = {
         id: makeId('move'),
         ingredientId,
@@ -1577,7 +1586,16 @@ export function usePos(): PosState {
         ...current,
         ingredients: current.ingredients.map((ingredient) =>
           ingredient.id === ingredientId
-            ? { ...ingredient, onHand: ingredient.onHand + quantity, unitCost }
+            ? {
+                ...ingredient,
+                onHand: ingredient.onHand + quantity,
+                unitCost,
+                expiryDate:
+                  expiryDate &&
+                  (!ingredient.expiryDate || expiryDate < ingredient.expiryDate)
+                    ? expiryDate
+                    : ingredient.expiryDate,
+              }
             : ingredient
         ),
         stockMovements: [movement, ...current.stockMovements],
@@ -1681,6 +1699,8 @@ export function usePos(): PosState {
           | 'availableFrom'
           | 'availableTo'
           | 'soldOut'
+          | 'targetPrepMinutes'
+          | 'channelPrices'
         >
       >
     ) => {
@@ -1690,6 +1710,19 @@ export function usePos(): PosState {
         /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
       if (!timeOk(patch.availableFrom) || !timeOk(patch.availableTo)) {
         throw new Error('Availability times must use HH:mm 24-hour format.');
+      }
+      if (
+        patch.targetPrepMinutes !== undefined &&
+        patch.targetPrepMinutes <= 0
+      ) {
+        throw new Error('Target prep time must be positive.');
+      }
+      if (patch.channelPrices) {
+        for (const value of Object.values(patch.channelPrices)) {
+          if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+            throw new Error('Channel prices cannot be negative.');
+          }
+        }
       }
       if (!data.menuItems.some((item) => item.id === itemId)) {
         throw new Error('Menu item not found.');
@@ -2360,7 +2393,7 @@ export function usePos(): PosState {
           categoryId: item.categoryId,
           name: item.name,
           quantity,
-          unitPrice: item.price,
+          unitPrice: priceForChannel(item, entry.channel),
           vatRate: item.vatRate,
           modifiers: [],
           note: note ?? '',

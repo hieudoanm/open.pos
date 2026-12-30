@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLossReport,
   itemsReportCsv,
+  kitchenAgeClass,
+  priceForChannel,
+  expiryState,
   staffPerformance,
   tableTurnReport,
   movementsReportCsv,
@@ -1394,5 +1397,54 @@ describe('sold-out items', () => {
     expect(
       isItemAvailableAt({ ...item, soldOut: false }, new Date())
     ).toBe(true);
+  });
+});
+
+describe('kitchenAgeClass with prep targets', () => {
+  it('uses per-item targets when provided', () => {
+    expect(kitchenAgeClass(5, 10)).toBe('fresh');
+    expect(kitchenAgeClass(10, 10)).toBe('aging');
+    expect(kitchenAgeClass(14, 10)).toBe('aging');
+    expect(kitchenAgeClass(15, 10)).toBe('late');
+  });
+
+  it('falls back to default thresholds without a target', () => {
+    expect(kitchenAgeClass(7)).toBe('fresh');
+    expect(kitchenAgeClass(8)).toBe('aging');
+    expect(kitchenAgeClass(15)).toBe('late');
+    expect(kitchenAgeClass(9, 0)).toBe('aging');
+  });
+});
+
+describe('priceForChannel', () => {
+  it('returns channel override when present', () => {
+    const item = {
+      ...createSeedWorkspace().menuItems[0],
+      price: 40000,
+      channelPrices: { takeaway: 35000, delivery: 45000 },
+    };
+    expect(priceForChannel(item, 'takeaway')).toBe(35000);
+    expect(priceForChannel(item, 'delivery')).toBe(45000);
+    expect(priceForChannel(item, 'dineIn')).toBe(40000);
+  });
+
+  it('falls back to base price without overrides', () => {
+    const item = createSeedWorkspace().menuItems[0];
+    expect(priceForChannel(item, 'takeaway')).toBe(item.price);
+  });
+});
+
+describe('expiryState', () => {
+  const now = new Date('2026-12-30T12:00:00');
+  it('classifies expired, expiring and ok stock', () => {
+    expect(expiryState('2026-12-29', now)).toBe('expired');
+    expect(expiryState('2027-01-05', now)).toBe('expiring');
+    expect(expiryState('2027-02-01', now)).toBe('ok');
+  });
+
+  it('returns null for missing or invalid dates', () => {
+    expect(expiryState(undefined, now)).toBeNull();
+    expect(expiryState('', now)).toBeNull();
+    expect(expiryState('not-a-date', now)).toBeNull();
   });
 });

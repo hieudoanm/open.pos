@@ -82,10 +82,13 @@
 52. ~~table turn time~~ (done: occupancy durations and per-table averages)
 53. ~~staff performance~~ (done: per-operator checks, items and net sales)
 54. ~~sold-out toggles~~ (done: 86'd items hidden from sale instantly)
+55. ~~expiry tracking~~ (done: batch expiry at receiving, FEFO badges)
+56. ~~prep-time targets~~ (done: per-item targets drive kitchen aging)
+57. ~~channel price overrides~~ (done: takeaway/delivery prices per item)
 
 ## Next vertical slices
 
-1. advanced promotion rules (second-cheapest-free, category-scoped)
+1. advanced promotion rules (second-cheapest-free)
 2. multi-terminal sync and hardware integration
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory

@@ -812,10 +812,32 @@ export function lineAgeMinutes(
   );
 }
 
-export function kitchenAgeClass(minutes: number): 'fresh' | 'aging' | 'late' {
-  if (minutes >= 15) return 'late';
-  if (minutes >= 8) return 'aging';
+export function kitchenAgeClass(
+  minutes: number,
+  targetMinutes?: number
+): 'fresh' | 'aging' | 'late' {
+  const agingAt = targetMinutes && targetMinutes > 0 ? targetMinutes : 8;
+  const lateAt = targetMinutes && targetMinutes > 0 ? targetMinutes * 1.5 : 15;
+  if (minutes >= lateAt) return 'late';
+  if (minutes >= agingAt) return 'aging';
   return 'fresh';
+}
+
+export function priceForChannel(item: MenuItem, channel: OrderChannel): number {
+  return item.channelPrices?.[channel] ?? item.price;
+}
+
+export function expiryState(
+  expiryDate: string | undefined,
+  now: Date = new Date()
+): 'expired' | 'expiring' | 'ok' | null {
+  if (!expiryDate) return null;
+  const expiry = new Date(`${expiryDate}T23:59:59`);
+  if (Number.isNaN(expiry.getTime())) return null;
+  const days = (expiry.getTime() - now.getTime()) / 86400000;
+  if (days < 0) return 'expired';
+  if (days <= 7) return 'expiring';
+  return 'ok';
 }
 
 export function validateMenuItemDraft(
