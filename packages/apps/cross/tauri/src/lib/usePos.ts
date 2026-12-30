@@ -36,6 +36,8 @@ import type {
   ServiceChargeByChannel,
   StaffMember,
   StaffRole,
+  Tip,
+  WaitlistEntry,
   OnlineInboxOrder,
   DiningTable,
   KitchenStation,
@@ -99,6 +101,17 @@ export interface PosState {
   cancelLine: (orderId: string, lineId: string, reason?: string) => void;
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
+  addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  removeTip: (orderId: string, tipId: string) => void;
+  addToWaitlist: (input: {
+    customerName: string;
+    phone: string;
+    partySize: number;
+    note: string;
+    quotedMinutes?: number;
+  }) => void;
+  seatWaitlistEntry: (entryId: string, tableId: string) => string;
+  cancelWaitlistEntry: (entryId: string) => void;
   addPointsPayment: (orderId: string, points: number) => void;
   recordTransfer: (input: {
     ingredientId: string;
@@ -697,6 +710,93 @@ export function usePos(): PosState {
     },
     [data]
   );
+
+  const addTip = useCallback(
+    (orderId: string, amount: number, method: PaymentMethod) => {
+      requireActiveOrder(data, orderId);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Tip amount must be positive.');
+      }
+      if (method === 'loyaltyPoints') {
+        throw new Error('Tips cannot be paid with loyalty points.');
+      }
+      const tip: Tip = {
+        id: makeId('tip'),
+        amount: Math.round(amount),
+        method,
+        tenderedAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, tips: [...(candidate.tips ?? []), tip] }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const removeTip = useCallback((orderId: string, tipId: string) => {
+    setData((current) => ({
+      ...current,
+      orders: current.orders.map((candidate) => {
+        if (candidate.id !== orderId) return candidate;
+        if (candidate.status !== 'open') return candidate;
+        return {
+          ...candidate,
+          tips: (candidate.tips ?? []).filter((tip) => tip.id !== tipId),
+        };
+      }),
+    }));
+  }, []);
+
+  const addToWaitlist = useCallback(
+    (input: {
+      customerName: string;
+      phone: string;
+      partySize: number;
+      note: string;
+      quotedMinutes?: number;
+    }) => {
+      if (!input.customerName.trim()) {
+        throw new Error('Customer name is required.');
+      }
+      if (!Number.isInteger(input.partySize) || input.partySize <= 0) {
+        throw new Error('Party size must be a positive whole number.');
+      }
+      if (input.quotedMinutes !== undefined && input.quotedMinutes < 0) {
+        throw new Error('Quoted wait cannot be negative.');
+      }
+      const entry: WaitlistEntry = {
+        id: makeId('wait'),
+        customerName: input.customerName.trim(),
+        phone: input.phone.trim(),
+        partySize: input.partySize,
+        note: input.note.trim(),
+        quotedMinutes: input.quotedMinutes,
+        status: 'waiting',
+        addedAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        waitlist: [entry, ...(current.waitlist ?? [])],
+      }));
+    },
+    []
+  );
+
+  const cancelWaitlistEntry = useCallback((entryId: string) => {
+    setData((current) => ({
+      ...current,
+      waitlist: (current.waitlist ?? []).map((entry) =>
+        entry.id === entryId && entry.status === 'waiting'
+          ? { ...entry, status: 'cancelled' as const }
+          : entry
+      ),
+    }));
+  }, []);
 
   const addPointsPayment = useCallback(
     (orderId: string, points: number) => {
@@ -2314,6 +2414,43 @@ export function usePos(): PosState {
     [createOrder, data.reservations]
   );
 
+  const seatWaitlistEntry = useCallback(
+    (entryId: string, tableId: string) => {
+      const entry = (data.waitlist ?? []).find(
+        (candidate) => candidate.id === entryId
+      );
+      if (!entry) throw new Error('Waitlist entry not found.');
+      if (entry.status !== 'waiting') {
+        throw new Error('Only waiting parties can be seated.');
+      }
+      const table = data.tables.find((candidate) => candidate.id === tableId);
+      if (!table) throw new Error('Table not found.');
+      if (table.capacity < entry.partySize) {
+        throw new Error(`Table ${table.label} seats ${table.capacity} — party of ${entry.partySize} does not fit.`);
+      }
+      const orderId = createOrder({
+        channel: 'dineIn',
+        tableId,
+        source: `Waitlist: ${entry.customerName}`,
+      });
+      setData((current) => ({
+        ...current,
+        waitlist: (current.waitlist ?? []).map((candidate) =>
+          candidate.id === entryId
+            ? {
+                ...candidate,
+                status: 'seated' as const,
+                seatedAt: new Date().toISOString(),
+                tableId,
+              }
+            : candidate
+        ),
+      }));
+      return orderId;
+    },
+    [createOrder, data.waitlist, data.tables]
+  );
+
   const cancelReservation = useCallback((reservationId: string) => {
     setData((current) => ({
       ...current,
@@ -2367,6 +2504,11 @@ export function usePos(): PosState {
     cancelLine,
     closeOrder,
     addPayment,
+    addTip,
+    removeTip,
+    addToWaitlist,
+    seatWaitlistEntry,
+    cancelWaitlistEntry,
     removePayment,
     setLineDiscount,
     updateServiceChargeConfig,

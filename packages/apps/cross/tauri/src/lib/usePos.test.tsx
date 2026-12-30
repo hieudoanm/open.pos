@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { usePos } from './usePos';
-import { calculateOrderTotals } from './pos';
+import { calculateOrderTotals, shiftMetrics } from './pos';
 
 async function setup() {
   const view = renderHook(() => usePos());
@@ -10,10 +10,24 @@ async function setup() {
   return view;
 }
 
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+function deactivateSeededPromotions(result: {
+  current: {
+    data: { promotions?: { id: string; active: boolean }[] };
+    togglePromotion: (id: string) => void;
+  };
+}) {
+  for (const promotion of result.current.data.promotions ?? []) {
+    if (promotion.active) {
+      act(() => result.current.togglePromotion(promotion.id));
+    }
+  }
+}
+
 describe('usePos workspace operations', () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-  });
 
   it('creates a dine-in order, adds configured items and sends it to kitchen', async () => {
     const { result } = await setup();
@@ -147,6 +161,7 @@ describe('usePos workspace operations', () => {
 
   it('prevents closing when payment is short or kitchen work is unresolved', async () => {
     const { result } = await setup();
+    deactivateSeededPromotions(result);
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({ channel: 'takeaway' });
@@ -871,6 +886,7 @@ describe('promotion management', () => {
 
   it('records applicable promotions on the order at close time', async () => {
     const { result } = await setup();
+    deactivateSeededPromotions(result);
     act(() => {
       result.current.createPromotion({
         name: 'Always on',
@@ -1972,5 +1988,169 @@ describe('category promotion validation', () => {
         name: 'Bad cf', kind: 'cheapestFree', value: 0, buyQuantity: 0,
       })
     ).toThrow('Buy quantity must be positive.');
+  });
+});
+
+describe('tips', () => {
+  const openOrderWithLine = () => {
+    const { result } = renderHook(() => usePos());
+    const table = result.current.data.tables[0];
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: table.id,
+      });
+    });
+    return { result, orderId };
+  };
+
+  it('records and removes tips on open orders', () => {
+    const { result, orderId } = openOrderWithLine();
+    act(() => {
+      result.current.addTip(orderId, 50000, 'cash');
+    });
+    let order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.tips).toHaveLength(1);
+    expect(order?.tips?.[0].amount).toBe(50000);
+    act(() => {
+      result.current.removeTip(orderId, order!.tips![0].id);
+    });
+    order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.tips ?? []).toHaveLength(0);
+  });
+
+  it('rejects invalid tips', () => {
+    const { result, orderId } = openOrderWithLine();
+    expect(() =>
+      result.current.addTip(orderId, 0, 'cash')
+    ).toThrow('Tip amount must be positive.');
+    expect(() =>
+      result.current.addTip(orderId, 1000, 'loyaltyPoints')
+    ).toThrow('Tips cannot be paid with loyalty points.');
+  });
+
+  it('includes cash tips in expected shift cash', () => {
+    const { result, orderId } = openOrderWithLine();
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => {
+      result.current.sendOrder(orderId);
+    });
+    const lineId = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!.lines[0].id;
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => {
+      result.current.addTip(orderId, 20000, 'cash');
+    });
+    const shift = result.current.data.shifts.find(
+      (candidate) => candidate.status === 'open'
+    )!;
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 99999999);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    const metrics = shiftMetrics(
+      result.current.data.orders,
+      shift,
+      result.current.data.cashEvents ?? []
+    );
+    expect(metrics.tipsTotal).toBe(20000);
+    expect(metrics.expectedCash).toBe(
+      shift.openingCash + metrics.payments.cash + 20000
+    );
+  });
+});
+
+describe('waitlist', () => {
+  it('adds parties with validation', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.addToWaitlist({
+        customerName: 'Anh Tran',
+        phone: '0901',
+        partySize: 3,
+        note: '',
+        quotedMinutes: 20,
+      });
+    });
+    expect(result.current.data.waitlist).toHaveLength(1);
+    expect(result.current.data.waitlist?.[0].status).toBe('waiting');
+    expect(() =>
+      result.current.addToWaitlist({
+        customerName: '  ', phone: '', partySize: 2, note: '',
+      })
+    ).toThrow('Customer name is required.');
+    expect(() =>
+      result.current.addToWaitlist({
+        customerName: 'X', phone: '', partySize: 0, note: '',
+      })
+    ).toThrow('Party size must be a positive whole number.');
+  });
+
+  it('seats a party into a new order and rejects tiny tables', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.addToWaitlist({
+        customerName: 'Big Party',
+        phone: '',
+        partySize: 8,
+        note: '',
+      });
+    });
+    const entry = result.current.data.waitlist![0];
+    const small = result.current.data.tables.find(
+      (table) => table.capacity < 8
+    );
+    if (small) {
+      expect(() =>
+        result.current.seatWaitlistEntry(entry.id, small.id)
+      ).toThrow(/does not fit/);
+    }
+    const big = result.current.data.tables.find(
+      (table) => table.capacity >= 8 && !table.activeOrderId
+    );
+    expect(big).toBeDefined();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.seatWaitlistEntry(entry.id, big!.id);
+    });
+    const seated = result.current.data.waitlist?.find(
+      (candidate) => candidate.id === entry.id
+    );
+    expect(seated?.status).toBe('seated');
+    expect(seated?.tableId).toBe(big!.id);
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.tableId).toBe(big!.id);
+    expect(order?.source).toBe('Waitlist: Big Party');
+  });
+
+  it('cancels waiting parties', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.addToWaitlist({
+        customerName: 'Le', phone: '', partySize: 2, note: '',
+      });
+    });
+    const entry = result.current.data.waitlist![0];
+    act(() => {
+      result.current.cancelWaitlistEntry(entry.id);
+    });
+    expect(
+      result.current.data.waitlist?.find((candidate) => candidate.id === entry.id)
+        ?.status
+    ).toBe('cancelled');
   });
 });

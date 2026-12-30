@@ -102,8 +102,16 @@ export interface Payment {
   id: string;
   method: PaymentMethod;
   amount: number;
+  tipAmount?: number;
   tenderedAt: string;
   points?: number;
+}
+
+export interface Tip {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  tenderedAt: string;
 }
 
 export interface Order {
@@ -118,6 +126,7 @@ export interface Order {
   serviceChargeRate: number;
   serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
+  tips?: Tip[];
   refunds?: Refund[];
   appliedPromotions?: AppliedPromotion[];
   staffId?: string;
@@ -248,6 +257,7 @@ export interface WorkspaceData {
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
   cashEvents?: CashEvent[];
+  waitlist?: WaitlistEntry[];
 }
 
 export interface Promotion {
@@ -264,6 +274,19 @@ export interface Promotion {
   getQuantity?: number;
   bundleSkus?: string[];
   targetCategoryId?: string;
+}
+
+export interface WaitlistEntry {
+  id: string;
+  customerName: string;
+  phone: string;
+  partySize: number;
+  note: string;
+  quotedMinutes?: number;
+  status: 'waiting' | 'seated' | 'cancelled';
+  addedAt: string;
+  seatedAt?: string;
+  tableId?: string;
 }
 
 export interface CashEvent {

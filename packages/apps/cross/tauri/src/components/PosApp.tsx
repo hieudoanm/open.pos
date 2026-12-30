@@ -401,6 +401,8 @@ export default function PosApp() {
   const [transferLocation, setTransferLocation] = useState('');
   const [transferNote, setTransferNote] = useState('');
   const [redeemPoints, setRedeemPoints] = useState('');
+  const [tipAmount, setTipAmount] = useState('');
+  const [tipMethod, setTipMethod] = useState<PaymentMethod>('cash');
   const [reservationDeposit, setReservationDeposit] = useState('');
   const [reservationDepositMethod, setReservationDepositMethod] =
     useState<PaymentMethod>('cash');
@@ -453,6 +455,11 @@ export default function PosApp() {
   const [countQuantity, setCountQuantity] = useState('');
   const [countNote, setCountNote] = useState('');
   const [tableLabel, setTableLabel] = useState('');
+  const [waitName, setWaitName] = useState('');
+  const [waitPhone, setWaitPhone] = useState('');
+  const [waitParty, setWaitParty] = useState('');
+  const [waitQuote, setWaitQuote] = useState('');
+  const [waitSeatTargets, setWaitSeatTargets] = useState<Record<string, string>>({});
   const [tableArea, setTableArea] = useState('');
   const [tableCapacity, setTableCapacity] = useState('4');
   const [reservationCustomerName, setReservationCustomerName] = useState('');
@@ -1019,6 +1026,32 @@ export default function PosApp() {
                 onChange={(event) => setMenuSearch(event.target.value)}
               />
             </div>
+            {(() => {
+              const customer = data.customers.find(
+                (candidate) => candidate.id === selectedOrder?.customerId
+              );
+              if (!customer) return null;
+              const favorites = customer.favoriteItemIds
+                .map((id) => data.menuItems.find((item) => item.id === id))
+                .filter((item) => item && item.active);
+              if (favorites.length === 0) return null;
+              return (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-base-content/50 text-xs font-bold">
+                    {customer.name} favorites:
+                  </span>
+                  {favorites.map((item) => (
+                    <button
+                      key={item!.id}
+                      className="btn btn-outline btn-xs"
+                      disabled={!selectedOrder}
+                      onClick={() => openCustomizer(item!)}>
+                      + {item!.name}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {visibleItems.length === 0 ? (
                 <div className="col-span-full">
@@ -1476,6 +1509,78 @@ export default function PosApp() {
                     </div>
                   );
                 })()}
+                <div className="border-base-300 mt-2 rounded-xl border border-dashed p-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-base-content/55 font-bold">Tips</span>
+                    <span className="text-base-content/40">
+                      not part of the bill
+                    </span>
+                  </div>
+                  {(selectedOrder.tips ?? []).map((tip) => (
+                    <div
+                      key={tip.id}
+                      className="mt-1 flex items-center justify-between text-xs">
+                      <span>{paymentLabel(tip.method)}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="font-mono">
+                          {formatVnd(tip.amount)}
+                        </span>
+                        <button
+                          className="text-error/70"
+                          aria-label="Remove tip"
+                          onClick={() =>
+                            run(
+                              () => pos.removeTip(selectedOrder.id, tip.id),
+                              'Tip removed.'
+                            )
+                          }>
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                  <div className="mt-2 flex gap-2">
+                    <select
+                      className="select select-bordered select-xs"
+                      value={tipMethod}
+                      aria-label="Tip method"
+                      onChange={(event) =>
+                        setTipMethod(event.target.value as PaymentMethod)
+                      }>
+                      {(
+                        ['cash', 'card', 'bankTransfer', 'eWallet'] as PaymentMethod[]
+                      ).map((method) => (
+                        <option key={method} value={method}>
+                          {paymentLabel(method)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="input input-bordered input-xs w-24 text-right font-mono"
+                      type="number"
+                      min="0"
+                      placeholder="tip"
+                      aria-label="Tip amount"
+                      value={tipAmount}
+                      onChange={(event) => setTipAmount(event.target.value)}
+                    />
+                    <button
+                      className="btn btn-neutral btn-xs flex-1"
+                      disabled={!Number(tipAmount) || Number(tipAmount) <= 0}
+                      onClick={() =>
+                        run(() => {
+                          pos.addTip(
+                            selectedOrder.id,
+                            Number(tipAmount),
+                            tipMethod
+                          );
+                          setTipAmount('');
+                        }, 'Tip recorded.')
+                      }>
+                      Add tip
+                    </button>
+                  </div>
+                </div>
                 <div className="text-sm">
                   <div className="flex justify-between">
                     <span className="text-base-content/55">Tendered</span>
@@ -2721,6 +2826,151 @@ export default function PosApp() {
               <PiPlus /> Add table
             </button>
           </form>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Waitlist</h2>
+          <form
+            className="mt-3 flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              run(() => {
+                pos.addToWaitlist({
+                  customerName: waitName,
+                  phone: waitPhone,
+                  partySize: Number(waitParty),
+                  note: '',
+                  quotedMinutes: waitQuote ? Number(waitQuote) : undefined,
+                });
+                setWaitName('');
+                setWaitPhone('');
+                setWaitParty('');
+                setWaitQuote('');
+              }, 'Party added to waitlist.');
+            }}>
+            <input
+              className="input input-bordered input-sm w-36"
+              placeholder="Customer name"
+              aria-label="Waitlist customer name"
+              value={waitName}
+              onChange={(event) => setWaitName(event.target.value)}
+            />
+            <input
+              className="input input-bordered input-sm w-32"
+              placeholder="Phone"
+              aria-label="Waitlist phone"
+              value={waitPhone}
+              onChange={(event) => setWaitPhone(event.target.value)}
+            />
+            <input
+              className="input input-bordered input-sm w-20"
+              type="number"
+              min="1"
+              placeholder="Party"
+              aria-label="Waitlist party size"
+              value={waitParty}
+              onChange={(event) => setWaitParty(event.target.value)}
+            />
+            <input
+              className="input input-bordered input-sm w-24"
+              type="number"
+              min="0"
+              placeholder="Quote min"
+              aria-label="Quoted wait minutes"
+              value={waitQuote}
+              onChange={(event) => setWaitQuote(event.target.value)}
+            />
+            <button className="btn btn-primary btn-sm" type="submit">
+              <PiPlus /> Add party
+            </button>
+          </form>
+          <div className="mt-4 space-y-2">
+            {(data.waitlist ?? []).filter(
+              (entry) => entry.status === 'waiting'
+            ).length === 0 ? (
+              <p className="text-base-content/50 text-sm">
+                No parties waiting right now.
+              </p>
+            ) : null}
+            {(data.waitlist ?? [])
+              .filter((entry) => entry.status === 'waiting')
+              .map((entry) => (
+                <div
+                  key={entry.id}
+                  className="border-base-300 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
+                  <div className="min-w-40">
+                    <p className="font-bold">
+                      {entry.customerName}
+                      <span className="text-base-content/45 ml-2 font-mono text-xs">
+                        party of {entry.partySize}
+                      </span>
+                    </p>
+                    <p className="text-base-content/50 text-xs">
+                      {entry.phone || 'no phone'}
+                      {entry.quotedMinutes != null
+                        ? ` · quoted ${entry.quotedMinutes} min`
+                        : ''}
+                      {' · '}
+                      {Math.max(
+                        0,
+                        Math.round(
+                          (Date.now() - new Date(entry.addedAt).getTime()) /
+                            60000
+                        )
+                      )}{' '}
+                      min waiting
+                    </p>
+                  </div>
+                  <select
+                    className="select select-bordered select-xs"
+                    aria-label={`Seat table for ${entry.customerName}`}
+                    value={waitSeatTargets[entry.id] ?? ''}
+                    onChange={(event) =>
+                      setWaitSeatTargets((current) => ({
+                        ...current,
+                        [entry.id]: event.target.value,
+                      }))
+                    }>
+                    <option value="">Table…</option>
+                    {data.tables
+                      .filter(
+                        (table) =>
+                          !table.activeOrderId &&
+                          table.capacity >= entry.partySize
+                      )
+                      .map((table) => (
+                        <option key={table.id} value={table.id}>
+                          {table.label} · {table.capacity} seats
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    className="btn btn-neutral btn-xs"
+                    disabled={!waitSeatTargets[entry.id]}
+                    onClick={() =>
+                      run(() => {
+                        const orderId = pos.seatWaitlistEntry(
+                          entry.id,
+                          waitSeatTargets[entry.id]
+                        );
+                        setSelectedOrderId(orderId);
+                        setActiveModule('pos');
+                      }, `${entry.customerName} seated.`)
+                    }>
+                    Seat
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-xs text-error/80"
+                    onClick={() =>
+                      run(
+                        () => pos.cancelWaitlistEntry(entry.id),
+                        'Party removed from waitlist.'
+                      )
+                    }>
+                    Cancel
+                  </button>
+                </div>
+              ))}
+          </div>
         </Card>
         <Card>
           <div className="flex items-center justify-between">
@@ -5746,6 +5996,14 @@ export default function PosApp() {
                           {formatVnd(shift.openingCash)}
                         </span>
                       </div>
+                      {metrics.tipsTotal > 0 ? (
+                        <div className="flex justify-between">
+                          <span>Tips (all methods)</span>
+                          <span className="font-mono">
+                            {formatVnd(metrics.tipsTotal)}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between font-bold">
                         <span>Expected cash</span>
                         <span className="font-mono">
@@ -5927,6 +6185,16 @@ export default function PosApp() {
                           <span>{paymentLabel(payment.method)}</span>
                           <span className="font-mono">
                             {formatVnd(payment.amount)}
+                          </span>
+                        </div>
+                      ))}
+                      {(order.tips ?? []).map((tip) => (
+                        <div
+                          key={tip.id}
+                          className="text-base-content/60 flex justify-between text-xs">
+                          <span>Tip ({paymentLabel(tip.method)})</span>
+                          <span className="font-mono">
+                            {formatVnd(tip.amount)}
                           </span>
                         </div>
                       ))}

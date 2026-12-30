@@ -402,6 +402,19 @@ export function shiftMetrics(
       sum + (order.refunds ?? []).reduce((acc, refund) => acc + refund.amount, 0),
     0
   );
+  const tipsTotal = completed.reduce(
+    (sum, order) =>
+      sum + (order.tips ?? []).reduce((acc, tip) => acc + tip.amount, 0),
+    0
+  );
+  const cashTips = completed.reduce(
+    (sum, order) =>
+      sum +
+      (order.tips ?? [])
+        .filter((tip) => tip.method === 'cash')
+        .reduce((acc, tip) => acc + tip.amount, 0),
+    0
+  );
   return {
     orderCount: completed.length,
     grossSales,
@@ -409,10 +422,11 @@ export function shiftMetrics(
     refunds,
     payIns,
     payOuts,
+    tipsTotal,
     averageTicket:
       completed.length === 0 ? 0 : Math.round(netSales / completed.length),
     payments,
-    expectedCash: shift.openingCash + payments.cash + payIns - payOuts,
+    expectedCash: shift.openingCash + payments.cash + payIns - payOuts + cashTips,
   };
 }
 

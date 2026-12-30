@@ -73,6 +73,9 @@
 43. ~~category promotions~~ (done: percent-off scoped to a menu category)
 44. ~~cheapest-free promotions~~ (done: cheapest unit free per buy-group)
 45. ~~CSV exports~~ (done: items/margins, orders and inventory movements)
+46. ~~tips~~ (done: per-tender tips outside the bill, shift-reconciled)
+47. ~~favorites reorder~~ (done: one-tap customer favorites in the register)
+48. ~~waitlist~~ (done: walk-in queue seated into fitting tables)
 
 ## Next vertical slices
 
