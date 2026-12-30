@@ -6,6 +6,7 @@ import type {
   Order,
   OrderChannel,
   OrderLine,
+  Promotion,
   OrderTotals,
   Payment,
   PaymentMethod,
@@ -38,7 +39,10 @@ export function lineDiscount(line: OrderLine): number {
   );
 }
 
-export function calculateOrderTotals(order: Order): OrderTotals {
+export function calculateOrderTotals(
+  order: Order,
+  promotions: Promotion[] = []
+): OrderTotals {
   const activeLines = order.lines.filter((line) => line.status !== 'cancelled');
   const subtotal = activeLines.reduce(
     (sum, line) => sum + calculateLineAmount(line),
@@ -56,14 +60,44 @@ export function calculateOrderTotals(order: Order): OrderTotals {
     Math.max(0, order.discountAmount),
     Math.max(0, netTotal)
   );
-  const discount = lineDiscounts + orderDiscount;
+  const appliedPromotions =
+    order.appliedPromotions && order.appliedPromotions.length > 0
+      ? order.appliedPromotions
+      : (() => {
+          let base = Math.max(0, netTotal - orderDiscount);
+          const computed: Array<{ id: string; name: string; amount: number }> =
+            [];
+          for (const promotion of promotions) {
+            if (base <= 0) break;
+            const raw =
+              promotion.kind === 'percent'
+                ? Math.round((base * promotion.value) / 100)
+                : Math.round(promotion.value);
+            const amount = Math.min(Math.max(0, raw), base);
+            if (amount > 0) {
+              computed.push({
+                id: promotion.id,
+                name: promotion.name,
+                amount,
+              });
+              base -= amount;
+            }
+          }
+          return computed;
+        })();
+  const promotionDiscount = appliedPromotions.reduce(
+    (sum, promotion) => sum + promotion.amount,
+    0
+  );
+  const orderLevelDiscount = orderDiscount + promotionDiscount;
+  const discount = lineDiscounts + orderLevelDiscount;
   const serviceCharge = Math.round(
     (subtotal - discount) * order.serviceChargeRate
   );
   const vat = activeLines.reduce((sum, line, index) => {
     const net = netAfterLine[index];
     const discounted =
-      netTotal === 0 ? net : net - (orderDiscount * net) / netTotal;
+      netTotal === 0 ? net : net - (orderLevelDiscount * net) / netTotal;
     return sum + Math.round(discounted * line.vatRate);
   }, 0);
   const total = subtotal - discount + serviceCharge + vat;
@@ -71,6 +105,8 @@ export function calculateOrderTotals(order: Order): OrderTotals {
   return {
     subtotal,
     discount,
+    promotionDiscount,
+    appliedPromotions,
     serviceCharge,
     vat,
     total,
@@ -263,7 +299,7 @@ export function completedOrdersInShift(orders: Order[], shift: Shift): Order[] {
 
 export function shiftMetrics(orders: Order[], shift: Shift) {
   const completed = completedOrdersInShift(orders, shift);
-  const totals = completed.map(calculateOrderTotals);
+  const totals = completed.map((order) => calculateOrderTotals(order));
   const grossSales = totals.reduce((sum, total) => sum + total.subtotal, 0);
   const netSales = totals.reduce((sum, total) => sum + total.total, 0);
   const payments = paymentTotals(completed);
@@ -564,25 +600,59 @@ export function buildAccountingExport(
   };
 }
 
+function parseTimeMinutes(value?: string): number | null {
+  if (!value) return null;
+  const [hours, mins] = value.split(':').map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(mins)) return null;
+  if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+  return hours * 60 + mins;
+}
+
+export function withinTimeWindow(
+  from: string | undefined,
+  to: string | undefined,
+  date: Date
+): boolean {
+  if (!from && !to) return true;
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  const start = parseTimeMinutes(from);
+  const end = parseTimeMinutes(to);
+  if (start !== null && end !== null) {
+    if (start <= end) return minutes >= start && minutes < end;
+    return minutes >= start || minutes < end;
+  }
+  if (start !== null) return minutes >= start;
+  if (end !== null) return minutes < end;
+  return true;
+}
+
 export function isItemAvailableAt(item: MenuItem, date: Date): boolean {
   if (!item.active) return false;
-  if (!item.availableFrom && !item.availableTo) return true;
-  const minutes = date.getHours() * 60 + date.getMinutes();
-  const parse = (value?: string) => {
-    if (!value) return null;
-    const [hours, mins] = value.split(':').map(Number);
-    if (!Number.isFinite(hours) || !Number.isFinite(mins)) return null;
-    return hours * 60 + mins;
-  };
-  const from = parse(item.availableFrom);
-  const to = parse(item.availableTo);
-  if (from !== null && to !== null) {
-    if (from <= to) return minutes >= from && minutes < to;
-    return minutes >= from || minutes < to;
-  }
-  if (from !== null) return minutes >= from;
-  if (to !== null) return minutes < to;
-  return true;
+  return withinTimeWindow(item.availableFrom, item.availableTo, date);
+}
+
+export function promotionApplies(
+  promotion: Promotion,
+  channel: OrderChannel,
+  date: Date
+): boolean {
+  if (!promotion.active) return false;
+  if (promotion.channel && promotion.channel !== channel) return false;
+  return withinTimeWindow(
+    promotion.availableFrom,
+    promotion.availableTo,
+    date
+  );
+}
+
+export function applicablePromotions(
+  promotions: Promotion[],
+  channel: OrderChannel,
+  date: Date
+): Promotion[] {
+  return promotions.filter((promotion) =>
+    promotionApplies(promotion, channel, date)
+  );
 }
 
 export interface OnlineOrderPayload {

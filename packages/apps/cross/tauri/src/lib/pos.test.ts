@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyIngredientUsage,
+  applicablePromotions,
+  promotionApplies,
   lineDiscount,
   serviceChargeRateForChannel,
   isItemAvailableAt,
@@ -45,6 +47,8 @@ describe('order calculations and validation', () => {
     expect(calculateOrderTotals(completed)).toEqual({
       subtotal: 116_000,
       discount: 0,
+      promotionDiscount: 0,
+      appliedPromotions: [],
       serviceCharge: 5_800,
       vat: 9_280,
       total: 131_080,
@@ -445,5 +449,95 @@ describe('serviceChargeRateForChannel', () => {
       serviceChargeByChannel: { delivery: 5 },
     };
     expect(serviceChargeRateForChannel(restaurant, 'delivery')).toBe(1);
+  });
+});
+
+describe('promotion engine', () => {
+  const promo = {
+    id: 'p1',
+    name: 'Happy hour',
+    kind: 'percent' as const,
+    value: 10,
+    active: true,
+  };
+
+  it('applies percent promotions to the post-discount base', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) =>
+        candidate.status !== 'completed' && candidate.status !== 'cancelled'
+    )!;
+    const baseline = calculateOrderTotals(order);
+    const totals = calculateOrderTotals(order, [promo]);
+    expect(totals.appliedPromotions.length).toBe(1);
+    expect(totals.promotionDiscount).toBe(
+      Math.round(((baseline.subtotal - baseline.discount) * 10) / 100)
+    );
+    expect(totals.total).toBeLessThan(baseline.total);
+  });
+
+  it('clamps amount promotions to the remaining base and stacks in order', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) =>
+        candidate.status !== 'completed' && candidate.status !== 'cancelled'
+    )!;
+    const huge = {
+      id: 'p2',
+      name: 'Huge',
+      kind: 'amount' as const,
+      value: 999_999_999,
+      active: true,
+    };
+    const totals = calculateOrderTotals(order, [huge, promo]);
+    // huge consumes the whole base, nothing left for the percent promo
+    expect(totals.appliedPromotions.length).toBe(1);
+    expect(totals.appliedPromotions[0].id).toBe('p2');
+    expect(totals.promotionDiscount).toBe(totals.subtotal - 0);
+    expect(totals.total - totals.serviceCharge - totals.vat).toBe(0);
+  });
+
+  it('uses recorded promotions over live ones for closed orders', () => {
+    const data = createSeedWorkspace();
+    const order = {
+      ...data.orders.find(
+        (candidate) =>
+          candidate.status !== 'completed' && candidate.status !== 'cancelled'
+      )!,
+      appliedPromotions: [{ id: 'px', name: 'Recorded', amount: 7_000 }],
+    };
+    const totals = calculateOrderTotals(order, [promo]);
+    expect(totals.appliedPromotions).toEqual([
+      { id: 'px', name: 'Recorded', amount: 7_000 },
+    ]);
+    expect(totals.promotionDiscount).toBe(7_000);
+  });
+
+  it('promotionApplies honors active flag, channel scope and windows', () => {
+    const at = (h: number) => new Date(2026, 11, 29, h);
+    expect(promotionApplies(promo, 'dineIn', at(12))).toBe(true);
+    expect(promotionApplies({ ...promo, active: false }, 'dineIn', at(12))).toBe(
+      false
+    );
+    expect(
+      promotionApplies({ ...promo, channel: 'foodHub' }, 'dineIn', at(12))
+    ).toBe(false);
+    expect(
+      promotionApplies({ ...promo, channel: 'foodHub' }, 'foodHub', at(12))
+    ).toBe(true);
+    expect(
+      promotionApplies(
+        { ...promo, availableFrom: '14:00', availableTo: '17:00' },
+        'dineIn',
+        at(15)
+      )
+    ).toBe(true);
+    expect(
+      promotionApplies(
+        { ...promo, availableFrom: '14:00', availableTo: '17:00' },
+        'dineIn',
+        at(18)
+      )
+    ).toBe(false);
   });
 });

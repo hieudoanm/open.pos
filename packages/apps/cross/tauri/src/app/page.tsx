@@ -1,5 +1,10 @@
+import ErrorBoundary from '@/components/ErrorBoundary';
 import PosApp from '@/components/PosApp';
 
 export default function Page() {
-  return <PosApp />;
+  return (
+    <ErrorBoundary>
+      <PosApp />
+    </ErrorBoundary>
+  );
 }

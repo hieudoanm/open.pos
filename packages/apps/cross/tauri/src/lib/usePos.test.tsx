@@ -772,3 +772,137 @@ describe('service charge configuration', () => {
     ).toBe(0.1);
   });
 });
+
+describe('hydration error recovery', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('surfaces corrupted storage without overwriting it', async () => {
+    window.localStorage.setItem('open-pos.workspace.v1', '{broken json');
+    const view = renderHook(() => usePos());
+    await waitFor(() => expect(view.result.current.hydrated).toBe(true));
+    expect(view.result.current.hydrationError).toContain('could not be read');
+    expect(view.result.current.corruptedPayload).toBe('{broken json');
+    // storage preserved until the user chooses recovery
+    expect(window.localStorage.getItem('open-pos.workspace.v1')).toBe(
+      '{broken json'
+    );
+    view.unmount();
+  });
+
+  it('recovers to a fresh workspace and resumes persistence', async () => {
+    window.localStorage.setItem('open-pos.workspace.v1', '{broken json');
+    const view = renderHook(() => usePos());
+    await waitFor(() => expect(view.result.current.hydrated).toBe(true));
+    act(() => {
+      view.result.current.recoverWorkspace();
+    });
+    expect(view.result.current.hydrationError).toBeNull();
+    expect(view.result.current.corruptedPayload).toBeNull();
+    await waitFor(() => {
+      const stored = window.localStorage.getItem('open-pos.workspace.v1');
+      expect(stored).toBeTruthy();
+      expect(JSON.parse(stored!).schemaVersion).toBe(1);
+    });
+    view.unmount();
+  });
+
+  it('clears the error after a valid backup import', async () => {
+    window.localStorage.setItem('open-pos.workspace.v1', '{broken json');
+    const view = renderHook(() => usePos());
+    await waitFor(() => expect(view.result.current.hydrated).toBe(true));
+    const valid = view.result.current.exportWorkspace();
+    act(() => {
+      view.result.current.importWorkspace(valid);
+      view.result.current.clearHydrationError();
+    });
+    expect(view.result.current.hydrationError).toBeNull();
+    view.unmount();
+  });
+});
+
+describe('promotion management', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('creates promotions with validation and toggles them', async () => {
+    const { result } = await setup();
+    let promoId = '';
+    act(() => {
+      promoId = result.current.createPromotion({
+        name: 'Test promo',
+        kind: 'percent',
+        value: 20,
+      });
+    });
+    const promo = result.current.data.promotions?.find(
+      (candidate) => candidate.id === promoId
+    );
+    expect(promo?.active).toBe(true);
+    expect(() =>
+      result.current.createPromotion({ name: '', kind: 'percent', value: 10 })
+    ).toThrow('name');
+    expect(() =>
+      result.current.createPromotion({ name: 'X', kind: 'percent', value: 101 })
+    ).toThrow('100%');
+    expect(() =>
+      result.current.createPromotion({ name: 'X', kind: 'amount', value: 0 })
+    ).toThrow('positive');
+    expect(() =>
+      result.current.createPromotion({
+        name: 'X',
+        kind: 'percent',
+        value: 10,
+        availableFrom: '99:99',
+      })
+    ).toThrow('HH:mm');
+    act(() => {
+      result.current.togglePromotion(promoId);
+    });
+    expect(
+      result.current.data.promotions?.find(
+        (candidate) => candidate.id === promoId
+      )?.active
+    ).toBe(false);
+  });
+
+  it('records applicable promotions on the order at close time', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.createPromotion({
+        name: 'Always on',
+        kind: 'percent',
+        value: 10,
+      });
+    });
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => result.current.sendOrder(orderId));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0].id;
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 100_000);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.status).toBe('completed');
+    expect(order.appliedPromotions?.length).toBe(1);
+    expect(order.appliedPromotions?.[0].name).toBe('Always on');
+    expect(order.appliedPromotions?.[0].amount).toBeGreaterThan(0);
+  });
+});

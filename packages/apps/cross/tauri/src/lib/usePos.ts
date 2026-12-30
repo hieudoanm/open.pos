@@ -11,6 +11,7 @@ import {
   loyaltyPointsForTotal,
   makeId,
   nextLineStatus,
+  applicablePromotions,
   parseOnlineOrderPayload,
   serviceChargeRateForChannel,
   stockShortages,
@@ -23,6 +24,7 @@ import { createSeedWorkspace } from './seed';
 import type {
   Category,
   Customer,
+  Promotion,
   ServiceChargeByChannel,
   OnlineInboxOrder,
   DiningTable,
@@ -57,6 +59,10 @@ export interface CloseOrderInput {
 
 export interface PosState {
   hydrated: boolean;
+  hydrationError: string | null;
+  corruptedPayload: string | null;
+  recoverWorkspace: () => void;
+  clearHydrationError: () => void;
   data: WorkspaceData;
   createOrder: (input: CreateOrderInput) => string;
   addLine: (
@@ -83,6 +89,15 @@ export interface PosState {
     defaultRate: number;
     byChannel: ServiceChargeByChannel;
   }) => void;
+  createPromotion: (input: {
+    name: string;
+    kind: 'percent' | 'amount';
+    value: number;
+    channel?: OrderChannel;
+    availableFrom?: string;
+    availableTo?: string;
+  }) => string;
+  togglePromotion: (promotionId: string) => void;
   cancelOrder: (orderId: string) => void;
   mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
   transferOrder: (orderId: string, tableId: string) => void;
@@ -249,6 +264,8 @@ function nextOrderNumber(data: WorkspaceData): string {
 
 export function usePos(): PosState {
   const [hydrated, setHydrated] = useState(false);
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [corruptedPayload, setCorruptedPayload] = useState<string | null>(null);
   const [data, setData] = useState<WorkspaceData>(() => createSeedWorkspace());
 
   useEffect(() => {
@@ -260,7 +277,10 @@ export function usePos(): PosState {
         try {
           setData(parseWorkspace(stored));
         } catch {
-          window.localStorage.removeItem(STORAGE_KEY);
+          setCorruptedPayload(stored);
+          setHydrationError(
+            'The saved workspace could not be read. It may be corrupted or exported by an incompatible version.'
+          );
         }
       }
       setHydrated(true);
@@ -271,9 +291,9 @@ export function usePos(): PosState {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || hydrationError) return;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  }, [data, hydrated]);
+  }, [data, hydrated, hydrationError]);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -636,6 +656,57 @@ export function usePos(): PosState {
     []
   );
 
+  const createPromotion = useCallback(
+    (input: {
+      name: string;
+      kind: 'percent' | 'amount';
+      value: number;
+      channel?: OrderChannel;
+      availableFrom?: string;
+      availableTo?: string;
+    }) => {
+      if (!input.name.trim()) throw new Error('Promotion name is required.');
+      if (!Number.isFinite(input.value) || input.value <= 0) {
+        throw new Error('Promotion value must be positive.');
+      }
+      if (input.kind === 'percent' && input.value > 100) {
+        throw new Error('Percent promotions cannot exceed 100%.');
+      }
+      const timeOk = (value?: string) =>
+        !value || /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+      if (!timeOk(input.availableFrom) || !timeOk(input.availableTo)) {
+        throw new Error('Promotion times must use HH:mm 24-hour format.');
+      }
+      const promotion: Promotion = {
+        id: makeId('promo'),
+        name: input.name.trim(),
+        kind: input.kind,
+        value: input.value,
+        channel: input.channel,
+        active: true,
+        availableFrom: input.availableFrom || undefined,
+        availableTo: input.availableTo || undefined,
+      };
+      setData((current) => ({
+        ...current,
+        promotions: [...(current.promotions ?? []), promotion],
+      }));
+      return promotion.id;
+    },
+    []
+  );
+
+  const togglePromotion = useCallback((promotionId: string) => {
+    setData((current) => ({
+      ...current,
+      promotions: (current.promotions ?? []).map((candidate) =>
+        candidate.id === promotionId
+          ? { ...candidate, active: !candidate.active }
+          : candidate
+      ),
+    }));
+  }, []);
+
   const closeOrder = useCallback(
     (orderId: string, discountAmount: number) => {
       const order = requireActiveOrder(data, orderId);
@@ -655,11 +726,16 @@ export function usePos(): PosState {
       if (order.payments.length === 0) {
         throw new Error('Add at least one payment.');
       }
+      const livePromotions = applicablePromotions(
+        data.promotions ?? [],
+        order.channel,
+        new Date()
+      );
       const candidate: Order = {
         ...order,
         discountAmount,
       };
-      const totals = calculateOrderTotals(candidate);
+      const totals = calculateOrderTotals(candidate, livePromotions);
       if (totals.paid < totals.total) {
         throw new Error(
           `Payment is short by ${(totals.total - totals.paid).toLocaleString('vi-VN')} ₫.`
@@ -684,6 +760,7 @@ export function usePos(): PosState {
       const closedAt = new Date().toISOString();
       const completed: Order = {
         ...candidate,
+        appliedPromotions: totals.appliedPromotions,
         status: 'completed',
         closedAt,
       };
@@ -1413,6 +1490,18 @@ export function usePos(): PosState {
     }));
   }, []);
 
+  const recoverWorkspace = useCallback(() => {
+    setData(createSeedWorkspace());
+    window.localStorage.removeItem(STORAGE_KEY);
+    setHydrationError(null);
+    setCorruptedPayload(null);
+  }, []);
+
+  const clearHydrationError = useCallback(() => {
+    setHydrationError(null);
+    setCorruptedPayload(null);
+  }, []);
+
   const exportWorkspace = useCallback(
     () => JSON.stringify(data, null, 2),
     [data]
@@ -1429,6 +1518,10 @@ export function usePos(): PosState {
 
   return {
     hydrated,
+    hydrationError,
+    corruptedPayload,
+    recoverWorkspace,
+    clearHydrationError,
     data,
     createOrder,
     addLine,
@@ -1442,6 +1535,8 @@ export function usePos(): PosState {
     removePayment,
     setLineDiscount,
     updateServiceChargeConfig,
+    createPromotion,
+    togglePromotion,
     cancelOrder,
     mergeOrders,
     transferOrder,

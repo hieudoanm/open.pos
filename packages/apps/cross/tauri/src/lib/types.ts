@@ -111,6 +111,7 @@ export interface Order {
   serviceChargeRate: number;
   serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
+  appliedPromotions?: AppliedPromotion[];
   openedAt: string;
   closedAt?: string;
   source?: string;
@@ -216,6 +217,24 @@ export interface WorkspaceData {
   reservations: Reservation[];
   stockMovements: StockMovement[];
   onlineInbox?: OnlineInboxOrder[];
+  promotions?: Promotion[];
+}
+
+export interface Promotion {
+  id: string;
+  name: string;
+  kind: 'percent' | 'amount';
+  value: number;
+  channel?: OrderChannel;
+  active: boolean;
+  availableFrom?: string;
+  availableTo?: string;
+}
+
+export interface AppliedPromotion {
+  id: string;
+  name: string;
+  amount: number;
 }
 
 export interface OrderTotals {
@@ -223,6 +242,8 @@ export interface OrderTotals {
   discount: number;
   serviceCharge: number;
   vat: number;
+  promotionDiscount: number;
+  appliedPromotions: AppliedPromotion[];
   total: number;
   paid: number;
   balance: number;

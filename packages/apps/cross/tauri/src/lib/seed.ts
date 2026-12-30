@@ -477,6 +477,25 @@ export function createSeedWorkspace(): WorkspaceData {
         status: 'open',
       },
     ],
+    promotions: [
+      {
+        id: 'promo-happy-hour',
+        name: 'Happy hour −15%',
+        kind: 'percent',
+        value: 15,
+        active: true,
+        availableFrom: '14:00',
+        availableTo: '17:00',
+      },
+      {
+        id: 'promo-foodhub-launch',
+        name: 'Food hub launch −20.000 ₫',
+        kind: 'amount',
+        value: 20_000,
+        channel: 'foodHub',
+        active: false,
+      },
+    ],
     onlineInbox: [
       {
         id: 'inbox-grab-1',

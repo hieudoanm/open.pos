@@ -14,12 +14,16 @@
   reconciliation
 - Payments: progressive mixed tenders, split-bill quick actions, partial
   payment recording, change due and printable receipt preview
-- Discounts: order-level amounts and per-line discounts with VAT-aware
-  allocation
+- Discounts: order-level amounts, per-line discounts with VAT-aware
+  allocation, and automatic promotions (percent/amount, channel- and
+  time-scoped) recorded on the check at close
+- Resilience: skeleton loading, consistent empty states, render error
+  boundary and corrupted-workspace recovery without data overwrite
 - Menu administration: item creation with SKU validation, price edits,
   activation toggles, availability windows, categories, modifier groups and
   recipe lines
-- Inventory controls: waste recording, stock counts and signed adjustments
+- Inventory controls: waste recording, stock counts, signed adjustments and
+  an immutable movement ledger audit trail
 - Kitchen escalation: aging indicators, station filtering persistence and
   bump-all/station bump tools
 - Online orders: JSON payload import, staff review queue with accept/reject
@@ -31,7 +35,7 @@
 
 ## Near-term candidates
 
-- promotion engines and time-based pricing
+- promotion rules beyond percent/amount (buy-X-get-Y, bundle pricing)
 - ingredient internal transfer workflows
 - automated online-order adapters (GrabFood/ShopeeFood/webhook endpoints)
 - hardware abstraction for receipt printers and cash drawers

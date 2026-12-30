@@ -31,6 +31,7 @@ import {
 } from 'react-icons/pi';
 
 import {
+  applicablePromotions,
   buildAccountingExport,
   isItemAvailableAt,
   calculateLineAmount,
@@ -150,6 +151,51 @@ function MetricCard({
       </p>
       <p className="text-base-content/50 mt-1 text-xs">{detail}</p>
     </Card>
+  );
+}
+
+function LoadingSkeleton() {
+  return (
+    <div className="bg-base-100 flex h-dvh overflow-hidden">
+      <div className="border-base-300 bg-base-200 hidden w-72 shrink-0 flex-col border-r lg:flex">
+        <div className="border-base-300 flex h-16 items-center gap-3 border-b px-5">
+          <div className="skeleton size-10 rounded-xl" />
+          <div className="space-y-2">
+            <div className="skeleton h-3 w-24" />
+            <div className="skeleton h-2 w-32" />
+          </div>
+        </div>
+        <div className="flex-1 space-y-2 p-4">
+          {Array.from({ length: 9 }).map((_, index) => (
+            <div key={index} className="skeleton h-9 w-full rounded-xl" />
+          ))}
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="border-base-300 flex h-16 items-center justify-between border-b px-6">
+          <div className="space-y-2">
+            <div className="skeleton h-3 w-40" />
+            <div className="skeleton h-2 w-28" />
+          </div>
+          <div className="skeleton h-9 w-24 rounded-xl" />
+        </div>
+        <div className="flex-1 space-y-5 overflow-hidden p-6">
+          <div className="space-y-2">
+            <div className="skeleton h-6 w-56" />
+            <div className="skeleton h-3 w-96 max-w-full" />
+          </div>
+          <div className="grid gap-5 xl:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={index} className="skeleton h-32 rounded-2xl" />
+            ))}
+          </div>
+          <div className="grid gap-5 xl:grid-cols-2">
+            <div className="skeleton h-72 rounded-2xl" />
+            <div className="skeleton h-72 rounded-2xl" />
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -284,6 +330,12 @@ export default function PosApp() {
   const [menuRecipeIngredientId, setMenuRecipeIngredientId] = useState('');
   const [menuRecipeQuantity, setMenuRecipeQuantity] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [promoName, setPromoName] = useState('');
+  const [promoKind, setPromoKind] = useState<'percent' | 'amount'>('percent');
+  const [promoValue, setPromoValue] = useState('');
+  const [promoChannel, setPromoChannel] = useState<OrderChannel | ''>('');
+  const [promoFrom, setPromoFrom] = useState('');
+  const [promoTo, setPromoTo] = useState('');
   const [modGroupName, setModGroupName] = useState('');
   const [modMin, setModMin] = useState('0');
   const [modMax, setModMax] = useState('1');
@@ -605,7 +657,17 @@ export default function PosApp() {
   }
 
   function renderRegisterScreen() {
-    const totals = selectedOrder ? calculateOrderTotals(selectedOrder) : null;
+    const totals = selectedOrder
+      ? calculateOrderTotals(
+          selectedOrder,
+          applicablePromotions(
+            data.promotions ?? [],
+            selectedOrder.channel,
+            now
+          )
+        )
+      : null;
+    const livePromotions = totals?.appliedPromotions ?? [];
     const visibleItems = data.menuItems.filter(
       (item) =>
         item.categoryId === registerCategoryId && isItemAvailableAt(item, now)
@@ -703,6 +765,14 @@ export default function PosApp() {
               ))}
             </div>
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleItems.length === 0 ? (
+                <div className="col-span-full">
+                  <EmptyState
+                    title="Nothing sellable here right now"
+                    body="This category has no active items inside their availability windows. Check the menu module to activate items or adjust service hours."
+                  />
+                </div>
+              ) : null}
               {visibleItems.map((item) => (
                 <button
                   key={item.id}
@@ -912,6 +982,16 @@ export default function PosApp() {
                     onChange={(event) => setDiscountInput(event.target.value)}
                   />
                 </label>
+                {livePromotions.map((promotion) => (
+                  <div
+                    key={promotion.id}
+                    className="text-success flex justify-between text-sm">
+                    <span>⚡ {promotion.name}</span>
+                    <span className="font-mono">
+                      −{formatVnd(promotion.amount)}
+                    </span>
+                  </div>
+                ))}
                 <div className="flex justify-between text-lg font-black">
                   <span>Total</span>
                   <span className="font-mono">{formatVnd(totals.total)}</span>
@@ -1472,6 +1552,139 @@ export default function PosApp() {
             </form>
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Promotions</h2>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(() => {
+                  pos.createPromotion({
+                    name: promoName,
+                    kind: promoKind,
+                    value: Number(promoValue),
+                    channel: promoChannel || undefined,
+                    availableFrom: promoFrom || undefined,
+                    availableTo: promoTo || undefined,
+                  });
+                  setPromoName('');
+                  setPromoValue('');
+                  setPromoChannel('');
+                  setPromoFrom('');
+                  setPromoTo('');
+                }, 'Promotion created.');
+              }}>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Promotion name e.g. Happy hour −15%"
+                value={promoName}
+                onChange={(event) => setPromoName(event.target.value)}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  className="select select-bordered select-sm"
+                  value={promoKind}
+                  aria-label="Promotion kind"
+                  onChange={(event) =>
+                    setPromoKind(event.target.value as 'percent' | 'amount')
+                  }>
+                  <option value="percent">Percent (%)</option>
+                  <option value="amount">Amount (₫)</option>
+                </select>
+                <input
+                  className="input input-bordered input-sm"
+                  type="number"
+                  min="0"
+                  placeholder={promoKind === 'percent' ? '15' : '20000'}
+                  value={promoValue}
+                  aria-label="Promotion value"
+                  onChange={(event) => setPromoValue(event.target.value)}
+                />
+              </div>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={promoChannel}
+                aria-label="Promotion channel"
+                onChange={(event) =>
+                  setPromoChannel(event.target.value as OrderChannel | '')
+                }>
+                <option value="">All channels</option>
+                {Object.entries(CHANNEL_LABELS).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="form-control">
+                  <span className="label-text mb-1 text-xs font-bold">
+                    From
+                  </span>
+                  <input
+                    className="input input-bordered input-sm font-mono"
+                    type="time"
+                    value={promoFrom}
+                    onChange={(event) => setPromoFrom(event.target.value)}
+                  />
+                </label>
+                <label className="form-control">
+                  <span className="label-text mb-1 text-xs font-bold">To</span>
+                  <input
+                    className="input input-bordered input-sm font-mono"
+                    type="time"
+                    value={promoTo}
+                    onChange={(event) => setPromoTo(event.target.value)}
+                  />
+                </label>
+              </div>
+              <button className="btn btn-primary btn-sm" type="submit">
+                <PiPlus /> Create promotion
+              </button>
+            </form>
+            <div className="mt-4 space-y-2">
+              {(data.promotions ?? []).map((promotion) => (
+                <div
+                  key={promotion.id}
+                  className="border-base-300 flex items-center justify-between gap-2 rounded-xl border p-3">
+                  <div className="text-sm">
+                    <p className="font-bold">{promotion.name}</p>
+                    <p className="text-base-content/45 text-xs">
+                      {promotion.kind === 'percent'
+                        ? `${promotion.value}%`
+                        : formatVnd(promotion.value)}
+                      {' · '}
+                      {promotion.channel
+                        ? CHANNEL_LABELS[promotion.channel]
+                        : 'All channels'}
+                      {promotion.availableFrom || promotion.availableTo
+                        ? ` · ${promotion.availableFrom || '…'}–${promotion.availableTo || '…'}`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    className={cx(
+                      'btn btn-xs',
+                      promotion.active ? 'btn-success' : 'btn-ghost'
+                    )}
+                    onClick={() =>
+                      run(
+                        () => pos.togglePromotion(promotion.id),
+                        promotion.active
+                          ? 'Promotion paused.'
+                          : 'Promotion activated.'
+                      )
+                    }>
+                    {promotion.active ? 'active' : 'paused'}
+                  </button>
+                </div>
+              ))}
+              {(data.promotions ?? []).length === 0 ? (
+                <p className="text-base-content/45 text-xs">
+                  No promotions configured yet.
+                </p>
+              ) : null}
+            </div>
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">New category</h2>
             <form
               className="mt-3 flex gap-2"
@@ -1709,9 +1922,12 @@ export default function PosApp() {
               <span className="badge badge-neutral">{pending.length} pending</span>
             </div>
             {pending.length === 0 ? (
-              <p className="text-base-content/50 mt-4 text-sm">
-                No online orders waiting for review.
-              </p>
+              <div className="mt-4">
+                <EmptyState
+                  title="Review queue clear"
+                  body="Online orders imported from aggregators or the web endpoint will appear here for staff review."
+                />
+              </div>
             ) : (
               <div className="mt-4 grid gap-3 lg:grid-cols-2">
                 {pending.map((entry) => (
@@ -2185,9 +2401,11 @@ export default function PosApp() {
                     </article>
                   ))}
                   {stationItems.length === 0 ? (
-                    <p className="text-base-content/45 py-8 text-center text-sm">
-                      No open production work
-                    </p>
+                    <div className="border-base-300 rounded-xl border border-dashed py-8 text-center">
+                      <p className="text-base-content/45 text-sm">
+                        No open production work
+                      </p>
+                    </div>
                   ) : null}
                 </div>
               </Card>
@@ -2215,9 +2433,10 @@ export default function PosApp() {
       setInventoryNote('');
     };
     return (
-      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
-        <Card>
-          <h2 className="text-lg font-black">Ingredient stock</h2>
+      <>
+        <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+          <Card>
+            <h2 className="text-lg font-black">Ingredient stock</h2>
           <div className="mt-4 overflow-x-auto">
             <table className="table-sm table">
               <thead>
@@ -2430,6 +2649,88 @@ export default function PosApp() {
           </Card>
         </div>
       </div>
+      <Card className="mt-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-black">Movement ledger</h2>
+          <span className="badge badge-neutral">
+            {data.stockMovements.length} movements
+          </span>
+        </div>
+        <p className="text-base-content/55 mt-1 text-sm">
+          Immutable audit trail of purchases, recipe usage, waste, counts and
+          adjustments. Newest first.
+        </p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="table-sm table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Ingredient</th>
+                <th>Type</th>
+                <th className="text-right">Quantity</th>
+                <th>Reference</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.stockMovements.slice(0, 50).map((movement) => {
+                const ingredient = data.ingredients.find(
+                  (candidate) => candidate.id === movement.ingredientId
+                );
+                return (
+                  <tr key={movement.id}>
+                    <td className="font-mono text-xs whitespace-nowrap">
+                      {formatTime(movement.createdAt)}
+                    </td>
+                    <td className="font-bold">
+                      {ingredient?.name ?? movement.ingredientId}
+                      <span className="text-base-content/45 ml-1 font-mono text-xs font-normal">
+                        {ingredient?.unit ?? ''}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={cx(
+                          'badge badge-sm',
+                          movement.type === 'purchase' ||
+                            movement.type === 'transferIn'
+                            ? 'badge-success'
+                            : movement.type === 'usage'
+                              ? 'badge-neutral'
+                              : movement.type === 'waste'
+                                ? 'badge-error'
+                                : 'badge-warning'
+                        )}>
+                        {movement.type}
+                      </span>
+                    </td>
+                    <td className="text-right font-mono">
+                      {movement.quantity > 0 ? '+' : ''}
+                      {movement.quantity.toLocaleString('vi-VN')}
+                    </td>
+                    <td className="font-mono text-xs">
+                      {movement.reference || '—'}
+                    </td>
+                    <td className="text-base-content/55 max-w-52 truncate text-xs">
+                      {movement.note || '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+              {data.stockMovements.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="text-base-content/45 py-6 text-center">
+                    No stock movements recorded yet.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      </>
     );
   }
 
@@ -3123,9 +3424,83 @@ export default function PosApp() {
                         : renderSettingsScreen();
 
   if (!pos.hydrated) {
+    return <LoadingSkeleton />;
+  }
+
+  if (pos.hydrationError) {
+    const downloadCorrupted = () => {
+      if (!pos.corruptedPayload) return;
+      const blob = new Blob([pos.corruptedPayload], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'open-pos-corrupted-workspace.json';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    };
     return (
-      <div className="grid min-h-dvh place-items-center">
-        <span className="loading loading-spinner loading-lg" />
+      <div className="grid min-h-dvh place-items-center p-6">
+        <div className="card bg-base-100 border-base-300 w-full max-w-lg border shadow-xl">
+          <div className="card-body items-center text-center">
+            <PiWarningCircle className="text-error size-10" />
+            <h1 className="text-xl font-black">Workspace data unreadable</h1>
+            <p className="text-base-content/60 text-sm">{pos.hydrationError}</p>
+            <p className="text-base-content/50 text-sm">
+              Nothing has been overwritten yet. Download the unreadable data
+              for manual repair, or start again with a fresh demo workspace.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {pos.corruptedPayload ? (
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={downloadCorrupted}>
+                  <PiDownloadSimple /> Download data
+                </button>
+              ) : null}
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => fileInputRef.current?.click()}>
+                <PiUploadSimple /> Import backup
+              </button>
+              <button
+                className="btn btn-error btn-sm"
+                onClick={() => pos.recoverWorkspace()}>
+                Start fresh demo
+              </button>
+            </div>
+          </div>
+        </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file) return;
+            void file.text().then((json) => {
+              try {
+                pos.importWorkspace(json);
+                pos.clearHydrationError();
+              } catch {
+                setNotice({
+                  kind: 'error',
+                  text: 'That file is not a valid workspace backup either.',
+                });
+              }
+            });
+          }}
+        />
+        {notice?.kind === 'error' ? (
+          <div className="toast toast-top toast-end z-[60]">
+            <div className="alert alert-error text-sm">
+              <span>{notice.text}</span>
+            </div>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -3342,6 +3717,16 @@ export default function PosApp() {
                           </span>
                         </div>
                       ) : null}
+                      {totals.appliedPromotions.map((promotion) => (
+                        <div
+                          key={promotion.id}
+                          className="flex justify-between text-xs">
+                          <span>⚡ {promotion.name}</span>
+                          <span className="font-mono">
+                            −{formatVnd(promotion.amount)}
+                          </span>
+                        </div>
+                      ))}
                       <div className="flex justify-between">
                         <span>Service charge</span>
                         <span className="font-mono">

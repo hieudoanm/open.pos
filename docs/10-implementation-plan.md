@@ -33,9 +33,15 @@
     quick-split actions)
 12. ~~per-channel service charge configuration~~ (done)
 
+13. ~~automatic promotions~~ (done: percent/amount, channel/time-scoped,
+    recorded at close); advanced promo rules remain
+14. ~~inventory movement ledger~~ (done)
+15. ~~resilient UI states~~ (done: skeleton loading, empty states, error
+    boundary, corrupted-workspace recovery)
+
 ## Next vertical slices
 
-1. promotion engines and time-based pricing
+1. advanced promotion rules (buy-X-get-Y, bundles, time-based pricing)
 2. ingredient internal transfer and supplier receipt workflows
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
