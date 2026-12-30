@@ -161,3 +161,6 @@
 124. ~~refund manager approval~~ (done: refund submission routes through the manager-PIN gate, matching the void/override control)
 125. ~~loyalty points adjustment~~ (done: manual point corrections with mandatory reasons and no-negative validation, inline form on customer cards)
 126. ~~waste cost trend~~ (done: daily waste cost bucketing with ingredient-cost fallback, 14-day bar chart in Reports)
+127. ~~customer merge~~ (done: merge duplicate records — combined points/visits/spend/favorites/notes, order reattachment, source removal)
+128. ~~cash variance history~~ (done: per-shift over/short table for the last ten closed shifts with cumulative variance)
+129. ~~ingredient price creep~~ (done: latest purchase cost vs prior average per ingredient with change-percent badges)

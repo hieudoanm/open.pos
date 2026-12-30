@@ -3120,3 +3120,89 @@ export function wasteCostTrend(
   }
   return buckets;
 }
+
+export interface CashVarianceRow {
+  shiftId: string;
+  openedAt: string;
+  variance: number;
+  expectedCash: number;
+}
+
+export function cashVarianceHistory(
+  shifts: Shift[],
+  cashEvents: CashEvent[],
+  orders: Order[]
+): CashVarianceRow[] {
+  const closed = shifts
+    .filter(
+      (shift) => shift.closedAt && typeof shift.closingCash === 'number'
+    )
+    .sort((a, b) => b.openedAt.localeCompare(a.openedAt))
+    .slice(0, 10);
+  return closed.map((shift) => {
+    const metrics = shiftMetrics(orders, shift, cashEvents);
+    return {
+      shiftId: shift.id,
+      openedAt: shift.openedAt,
+      variance: (shift.closingCash ?? 0) - metrics.expectedCash,
+      expectedCash: metrics.expectedCash,
+    };
+  });
+}
+
+export interface IngredientPriceTrendRow {
+  ingredientId: string;
+  ingredientName: string;
+  unit: string;
+  latestCost: number;
+  priorAverage: number;
+  changePercent: number;
+  purchases: number;
+}
+
+export function ingredientPriceTrends(
+  movements: {
+    ingredientId: string;
+    type: string;
+    quantity: number;
+    unitCost?: number;
+    createdAt: string;
+  }[],
+  ingredients: { id: string; name: string; unit: string }[]
+): IngredientPriceTrendRow[] {
+  const rows: IngredientPriceTrendRow[] = [];
+  for (const ingredient of ingredients) {
+    const purchases = movements
+      .filter(
+        (movement) =>
+          movement.ingredientId === ingredient.id &&
+          movement.type === 'purchase' &&
+          movement.unitCost &&
+          movement.quantity > 0
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (purchases.length < 2) continue;
+    const latest = purchases[0];
+    const prior = purchases.slice(1);
+    const priorAverage = Math.round(
+      prior.reduce((sum, movement) => sum + (movement.unitCost ?? 0), 0) /
+        prior.length
+    );
+    if (priorAverage <= 0) continue;
+    const latestCost = latest.unitCost ?? 0;
+    rows.push({
+      ingredientId: ingredient.id,
+      ingredientName: ingredient.name,
+      unit: ingredient.unit,
+      latestCost,
+      priorAverage,
+      changePercent: Math.round(
+        ((latestCost - priorAverage) / priorAverage) * 100
+      ),
+      purchases: purchases.length,
+    });
+  }
+  return rows.sort(
+    (a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent)
+  );
+}

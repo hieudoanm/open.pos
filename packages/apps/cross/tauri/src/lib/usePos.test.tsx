@@ -3695,3 +3695,55 @@ describe('loyalty point adjustments', () => {
     ).toThrow(/below zero/);
   });
 });
+
+describe('customer merging', () => {
+  it('combines stats, reattaches orders and removes the source', () => {
+    const { result } = renderHook(() => usePos());
+    const customers = result.current.data.customers;
+    const source = customers[0];
+    const target = customers[1];
+    act(() => {
+      result.current.mergeCustomers(source.id, target.id);
+    });
+    const after = result.current.data.customers;
+    expect(after.find((c) => c.id === source.id)).toBeUndefined();
+    const merged = after.find((c) => c.id === target.id)!;
+    expect(merged.points).toBe(target.points + source.points);
+    expect(merged.visits).toBe(target.visits + source.visits);
+    expect(merged.totalSpend).toBe(target.totalSpend + source.totalSpend);
+  });
+
+  it('reattaches orders from the source customer', () => {
+    const { result } = renderHook(() => usePos());
+    const customers = result.current.data.customers;
+    const source = customers[0];
+    const target = customers[1];
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'takeaway',
+        customerId: source.id,
+      });
+    });
+    act(() => {
+      result.current.mergeCustomers(source.id, target.id);
+    });
+    const order = result.current.data.orders.find((o) => o.id === orderId)!;
+    expect(order.customerId).toBe(target.id);
+  });
+
+  it('rejects self-merge and unknown customers', () => {
+    const { result } = renderHook(() => usePos());
+    const first = result.current.data.customers[0];
+    expect(() =>
+      act(() => {
+        result.current.mergeCustomers(first.id, first.id);
+      })
+    ).toThrow(/itself/);
+    expect(() =>
+      act(() => {
+        result.current.mergeCustomers(first.id, 'nope');
+      })
+    ).toThrow(/Target customer not found/);
+  });
+});

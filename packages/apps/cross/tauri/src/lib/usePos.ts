@@ -119,6 +119,7 @@ export interface PosState {
     delta: number,
     reason: string
   ) => void;
+  mergeCustomers: (sourceId: string, targetId: string) => void;
   correctTimePunch: (
     entryId: string,
     clockInAt: string,
@@ -908,6 +909,52 @@ export function usePos(): PosState {
           candidate.id === customerId
             ? { ...candidate, points: candidate.points + delta }
             : candidate
+        ),
+      }));
+    },
+    [data.customers]
+  );
+
+  const mergeCustomers = useCallback(
+    (sourceId: string, targetId: string) => {
+      if (sourceId === targetId) {
+        throw new Error('Cannot merge a customer into itself.');
+      }
+      const source = data.customers.find(
+        (candidate) => candidate.id === sourceId
+      );
+      const target = data.customers.find(
+        (candidate) => candidate.id === targetId
+      );
+      if (!source) throw new Error('Source customer not found.');
+      if (!target) throw new Error('Target customer not found.');
+      setData((current) => ({
+        ...current,
+        customers: current.customers
+          .filter((candidate) => candidate.id !== sourceId)
+          .map((candidate) =>
+            candidate.id === targetId
+              ? {
+                  ...candidate,
+                  points: candidate.points + source.points,
+                  visits: candidate.visits + source.visits,
+                  totalSpend: candidate.totalSpend + source.totalSpend,
+                  favoriteItemIds: [
+                    ...new Set([
+                      ...candidate.favoriteItemIds,
+                      ...source.favoriteItemIds,
+                    ]),
+                  ],
+                  note: [candidate.note, source.note]
+                    .filter((note) => note.trim())
+                    .join(' | '),
+                }
+              : candidate
+          ),
+        orders: current.orders.map((order) =>
+          order.customerId === sourceId
+            ? { ...order, customerId: targetId }
+            : order
         ),
       }));
     },
@@ -3735,6 +3782,7 @@ export function usePos(): PosState {
     addTip,
     toggleStaffMeal,
     adjustLoyaltyPoints,
+    mergeCustomers,
     correctTimePunch,
     updateCustomer,
     cloneMenuItem,

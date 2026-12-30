@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   coverAnalytics,
   wasteCostTrend,
+  cashVarianceHistory,
+  ingredientPriceTrends,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3215,5 +3217,105 @@ describe('wasteCostTrend', () => {
       today
     );
     expect(trend.find((day) => day.date === todayKey)!.cost).toBe(8000);
+  });
+});
+
+describe('cashVarianceHistory', () => {
+  const baseShift = {
+    id: 'shift-a',
+    label: 'A',
+    cashier: 'cashier',
+    openedAt: '2026-01-01T08:00:00',
+    openingCash: 100000,
+    status: 'closed' as const,
+  };
+
+  it('computes per-shift variance and sorts newest first', () => {
+    const rows = cashVarianceHistory(
+      [
+        {
+          ...baseShift,
+          id: 'shift-old',
+          openedAt: '2026-01-01T08:00:00',
+          closedAt: '2026-01-01T20:00:00',
+          closingCash: 100000,
+        },
+        {
+          ...baseShift,
+          id: 'shift-new',
+          openedAt: '2026-01-02T08:00:00',
+          closedAt: '2026-01-02T20:00:00',
+          closingCash: 95000,
+        },
+      ],
+      [],
+      []
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0].shiftId).toBe('shift-new');
+    expect(rows[0].variance).toBe(-5000);
+    expect(rows[1].variance).toBe(0);
+  });
+
+  it('skips open shifts', () => {
+    expect(
+      cashVarianceHistory(
+        [{ ...baseShift, status: 'open' as const, closedAt: undefined }],
+        [],
+        []
+      )
+    ).toHaveLength(0);
+  });
+});
+
+describe('ingredientPriceTrends', () => {
+  it('compares the latest purchase cost against the prior average', () => {
+    const rows = ingredientPriceTrends(
+      [
+        {
+          ingredientId: 'ing-a',
+          type: 'purchase',
+          quantity: 1,
+          unitCost: 10000,
+          createdAt: '2026-01-01T09:00:00',
+        },
+        {
+          ingredientId: 'ing-a',
+          type: 'purchase',
+          quantity: 1,
+          unitCost: 10000,
+          createdAt: '2026-01-02T09:00:00',
+        },
+        {
+          ingredientId: 'ing-a',
+          type: 'purchase',
+          quantity: 1,
+          unitCost: 15000,
+          createdAt: '2026-01-03T09:00:00',
+        },
+      ],
+      [{ id: 'ing-a', name: 'Flour', unit: 'kg' }]
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].priorAverage).toBe(10000);
+    expect(rows[0].latestCost).toBe(15000);
+    expect(rows[0].changePercent).toBe(50);
+  });
+
+  it('skips ingredients with fewer than two priced purchases', () => {
+    expect(
+      ingredientPriceTrends(
+        [
+          {
+            ingredientId: 'ing-a',
+            type: 'purchase',
+            quantity: 1,
+            unitCost: 10000,
+            createdAt: '2026-01-01T09:00:00',
+          },
+        ],
+        [{ id: 'ing-a', name: 'Flour', unit: 'kg' }]
+      )
+    ).toHaveLength(0);
   });
 });

@@ -68,6 +68,8 @@ import {
   staffMealReport,
   revenueByArea,
   wasteCostTrend,
+  cashVarianceHistory,
+  ingredientPriceTrends,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -5265,6 +5267,37 @@ const activeTicketCount = data.orders.reduce(
                   Adjust
                 </button>
               </form>
+              <form
+                className="mt-1 flex gap-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  const targetId = String(form.get('mergeTarget') ?? '');
+                  if (!targetId) return;
+                  run(
+                    () => pos.mergeCustomers(customer.id, targetId),
+                    `Merged ${customer.name}.`
+                  );
+                }}>
+                <select
+                  className="select select-bordered select-xs flex-1"
+                  name="mergeTarget"
+                  aria-label={`Merge ${customer.name} into`}
+                  required
+                >
+                  <option value="">Merge into…</option>
+                  {data.customers
+                    .filter((candidate) => candidate.id !== customer.id)
+                    .map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.name}
+                      </option>
+                    ))}
+                </select>
+                <button className="btn btn-ghost btn-xs" type="submit">
+                  Merge
+                </button>
+              </form>
               <div className="mt-4 text-sm">
                 <p className="text-base-content/50">Favorites</p>
                 <p>
@@ -7265,6 +7298,111 @@ const activeTicketCount = data.orders.reduce(
                     </p>
                   </div>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Cash variance history</h2>
+            {(() => {
+              const rows = cashVarianceHistory(
+                data.shifts,
+                data.cashEvents ?? [],
+                data.orders
+              );
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No closed shifts yet.
+                  </p>
+                );
+              }
+              const cumulative = rows.reduce(
+                (sum, row) => sum + row.variance,
+                0
+              );
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    Cumulative variance{' '}
+                    <span
+                      className={`font-mono font-black ${cumulative < 0 ? 'text-error' : 'text-success'}`}
+                    >
+                      {cumulative >= 0 ? '+' : ''}
+                      {formatVnd(cumulative)}
+                    </span>
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {rows.map((row) => (
+                      <li
+                        key={row.shiftId}
+                        className="flex items-center justify-between text-sm"
+                      >
+                        <span className="text-base-content/60">
+                          {new Date(row.openedAt).toLocaleDateString()}
+                        </span>
+                        <span
+                          className={`badge badge-xs font-mono ${
+                            row.variance === 0
+                              ? 'badge-ghost'
+                              : row.variance < 0
+                                ? 'badge-error'
+                                : 'badge-success'
+                          }`}
+                        >
+                          {row.variance === 0
+                            ? 'exact'
+                            : `${row.variance > 0 ? '+' : ''}${formatVnd(row.variance)}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Ingredient price creep</h2>
+            {(() => {
+              const rows = ingredientPriceTrends(
+                data.stockMovements,
+                data.ingredients
+              ).slice(0, 8);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    Need at least two purchases per ingredient to compare.
+                  </p>
+                );
+              }
+              return (
+                <ul className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <li
+                      key={row.ingredientId}
+                      className="flex items-center justify-between gap-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {row.ingredientName}
+                      </span>
+                      <span className="text-base-content/50 font-mono text-xs">
+                        {formatVnd(row.priorAverage)} →{' '}
+                        {formatVnd(row.latestCost)}
+                      </span>
+                      <span
+                        className={`badge badge-xs font-mono ${
+                          row.changePercent > 5
+                            ? 'badge-error'
+                            : row.changePercent > 0
+                              ? 'badge-warning'
+                              : 'badge-success'
+                        }`}
+                      >
+                        {row.changePercent > 0 ? '+' : ''}
+                        {row.changePercent}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               );
             })()}
           </Card>
