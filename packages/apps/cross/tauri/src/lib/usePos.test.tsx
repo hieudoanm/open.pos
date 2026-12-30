@@ -1061,3 +1061,238 @@ describe('bxgy promotion management', () => {
     expect(promo?.buyQuantity).toBe(2);
   });
 });
+
+describe('purchasing mutations', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('creates suppliers and validates names', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() =>
+        result.current.createSupplier({ name: ' ', phone: '', note: '' })
+      )
+    ).toThrow('Supplier name is required.');
+    let id = '';
+    act(() => {
+      id = result.current.createSupplier({
+        name: 'Saigon Veggies',
+        phone: '0909',
+        note: '',
+      });
+    });
+    expect(
+      result.current.data.suppliers?.some((supplier) => supplier.id === id)
+    ).toBe(true);
+    act(() => result.current.toggleSupplier(id));
+    expect(
+      result.current.data.suppliers?.find((supplier) => supplier.id === id)
+        ?.active
+    ).toBe(false);
+  });
+
+  it('drafts, sends and receives purchase orders with stock updates', async () => {
+    const { result } = await setup();
+    const supplierId = result.current.data.suppliers![0]!.id;
+    let poId = '';
+    act(() => {
+      poId = result.current.createPurchaseOrder({
+        supplierId,
+        note: 'test order',
+        lines: [{ ingredientId: 'ing-tea', quantity: 100, unitCost: 100 }],
+      });
+    });
+    const teaBefore = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-tea'
+    )!;
+    const movementCount = result.current.data.stockMovements.length;
+
+    expect(() =>
+      act(() =>
+        result.current.receivePurchaseOrder(poId, [
+          { ingredientId: 'ing-tea', quantity: 10 },
+        ])
+      )
+    ).toThrow('Send the purchase order before receiving.');
+
+    act(() => result.current.sendPurchaseOrder(poId));
+
+    expect(() =>
+      act(() =>
+        result.current.receivePurchaseOrder(poId, [
+          { ingredientId: 'ing-tea', quantity: 200 },
+        ])
+      )
+    ).toThrow(/outstanding/);
+
+    expect(() =>
+      act(() =>
+        result.current.receivePurchaseOrder(poId, [
+          { ingredientId: 'ing-tea', quantity: 0 },
+        ])
+      )
+    ).toThrow('Enter a quantity for at least one line.');
+
+    act(() =>
+      result.current.receivePurchaseOrder(poId, [
+        { ingredientId: 'ing-tea', quantity: 40 },
+      ])
+    );
+    let po = result.current.data.purchaseOrders!.find(
+      (candidate) => candidate.id === poId
+    )!;
+    expect(po.status).toBe('partiallyReceived');
+    expect(po.lines[0]!.receivedQuantity).toBe(40);
+    const teaAfter = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-tea'
+    )!;
+    expect(teaAfter.onHand).toBe(teaBefore.onHand + 40);
+    expect(result.current.data.stockMovements.length).toBe(movementCount + 1);
+    const movement = result.current.data.stockMovements[0]!;
+    expect(movement.type).toBe('purchase');
+    expect(movement.reference).toBe(po.number);
+
+    act(() =>
+      result.current.receivePurchaseOrder(poId, [
+        { ingredientId: 'ing-tea', quantity: 60 },
+      ])
+    );
+    po = result.current.data.purchaseOrders!.find(
+      (candidate) => candidate.id === poId
+    )!;
+    expect(po.status).toBe('received');
+    expect(po.receivedAt).toBeTruthy();
+
+    expect(() =>
+      act(() =>
+        result.current.receivePurchaseOrder(poId, [
+          { ingredientId: 'ing-tea', quantity: 1 },
+        ])
+      )
+    ).toThrow('already closed');
+  });
+
+  it('cancels unreceived orders and blocks cancel after receiving', async () => {
+    const { result } = await setup();
+    const supplierId = result.current.data.suppliers![0]!.id;
+    let poId = '';
+    act(() => {
+      poId = result.current.createPurchaseOrder({
+        supplierId,
+        note: '',
+        lines: [{ ingredientId: 'ing-tea', quantity: 10, unitCost: 90 }],
+      });
+    });
+    act(() => result.current.sendPurchaseOrder(poId));
+    act(() => result.current.cancelPurchaseOrder(poId));
+    expect(
+      result.current.data.purchaseOrders!.find(
+        (candidate) => candidate.id === poId
+      )?.status
+    ).toBe('cancelled');
+
+    act(() => {
+      poId = result.current.createPurchaseOrder({
+        supplierId,
+        note: '',
+        lines: [{ ingredientId: 'ing-tea', quantity: 10, unitCost: 90 }],
+      });
+    });
+    act(() => result.current.sendPurchaseOrder(poId));
+    act(() =>
+      result.current.receivePurchaseOrder(poId, [
+        { ingredientId: 'ing-tea', quantity: 5 },
+      ])
+    );
+    expect(() => act(() => result.current.cancelPurchaseOrder(poId))).toThrow(
+      'Cannot cancel after partial receiving.'
+    );
+  });
+
+  it('applies weighted average cost when receiving at a new price', async () => {
+    const { result } = await setup();
+    const supplierId = result.current.data.suppliers![0]!.id;
+    const tea = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-tea'
+    )!;
+    let poId = '';
+    act(() => {
+      poId = result.current.createPurchaseOrder({
+        supplierId,
+        note: '',
+        lines: [
+          {
+            ingredientId: 'ing-tea',
+            quantity: tea.onHand,
+            unitCost: tea.unitCost * 2,
+          },
+        ],
+      });
+    });
+    act(() => result.current.sendPurchaseOrder(poId));
+    act(() =>
+      result.current.receivePurchaseOrder(poId, [
+        { ingredientId: 'ing-tea', quantity: tea.onHand },
+      ])
+    );
+    const updated = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-tea'
+    )!;
+    expect(updated.unitCost).toBe(Math.round(tea.unitCost * 1.5));
+  });
+
+  it('rejects invalid draft lines through the hook', async () => {
+    const { result } = await setup();
+    const supplierId = result.current.data.suppliers![0]!.id;
+    expect(() =>
+      act(() =>
+        result.current.createPurchaseOrder({
+          supplierId,
+          note: '',
+          lines: [],
+        })
+      )
+    ).toThrow('Add at least one line.');
+    expect(() =>
+      act(() =>
+        result.current.createPurchaseOrder({
+          supplierId: 'missing',
+          note: '',
+          lines: [{ ingredientId: 'ing-tea', quantity: 1, unitCost: 1 }],
+        })
+      )
+    ).toThrow('Choose a supplier.');
+  });
+});
+
+describe('kitchen timestamps', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('stamps readyAt when a line reaches ready', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => result.current.addLine(orderId, 'menu-flan', 1, []));
+    act(() => result.current.sendOrder(orderId));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0]!.id;
+    act(() => result.current.advanceLine(orderId, lineId));
+    let line = result.current.data.orders
+      .find((order) => order.id === orderId)!
+      .lines.find((candidate) => candidate.id === lineId)!;
+    expect(line.readyAt).toBeUndefined();
+    act(() => result.current.advanceLine(orderId, lineId));
+    line = result.current.data.orders
+      .find((order) => order.id === orderId)!
+      .lines.find((candidate) => candidate.id === lineId)!;
+    expect(line.status).toBe('ready');
+    expect(line.readyAt).toBeTruthy();
+    expect(line.sentAt).toBeTruthy();
+  });
+});

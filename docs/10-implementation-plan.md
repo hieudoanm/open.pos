@@ -47,11 +47,15 @@
 19. ~~buy-X-get-Y promotions~~ (done: per-SKU groups, cheapest unit free)
 20. ~~role-based permission gating~~ (done: manager-only voids/import/reset)
 21. ~~encrypted backups~~ (done: AES-GCM + PBKDF2 passphrase export/import)
+22. ~~supplier purchasing workflow~~ (done: suppliers, purchase orders,
+    partial receiving, weighted-average costing)
+23. ~~shift Z-reports~~ (done: printable reconciliation with cash variance)
+24. ~~kitchen prep-time analytics~~ (done: sent-to-ready averages per station)
 
 ## Next vertical slices
 
 1. advanced promotion rules (bundles, second-cheapest-free)
-2. ingredient internal transfer and supplier receipt workflows
+2. ingredient internal transfers between storage locations
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
 5. hardware integration (receipt printers, cash drawers, kitchen buzzers)

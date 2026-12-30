@@ -90,6 +90,7 @@ export interface OrderLine {
   note: string;
   status: LineStatus;
   sentAt?: string;
+  readyAt?: string;
   discountAmount?: number;
   cancelReason?: string;
 }
@@ -233,6 +234,8 @@ export interface WorkspaceData {
   onlineInbox?: OnlineInboxOrder[];
   promotions?: Promotion[];
   staff?: StaffMember[];
+  suppliers?: Supplier[];
+  purchaseOrders?: PurchaseOrder[];
 }
 
 export interface Promotion {
@@ -247,6 +250,36 @@ export interface Promotion {
   targetSku?: string;
   buyQuantity?: number;
   getQuantity?: number;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string;
+  note: string;
+  active: boolean;
+}
+
+export type PurchaseOrderStatus =
+  'draft' | 'ordered' | 'partiallyReceived' | 'received' | 'cancelled';
+
+export interface PurchaseOrderLine {
+  ingredientId: string;
+  quantity: number;
+  unitCost: number;
+  receivedQuantity: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  number: string;
+  supplierId: string;
+  status: PurchaseOrderStatus;
+  lines: PurchaseOrderLine[];
+  note: string;
+  createdAt: string;
+  orderedAt?: string;
+  receivedAt?: string;
 }
 
 export interface AppliedPromotion {

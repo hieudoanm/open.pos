@@ -10,8 +10,12 @@ import type {
   OrderTotals,
   Payment,
   PaymentMethod,
+  PurchaseOrder,
+  PurchaseOrderLine,
+  PurchaseOrderStatus,
   Shift,
   StockMovement,
+  Supplier,
   StockShortage,
   WorkspaceData,
 } from './types';
@@ -429,6 +433,112 @@ export function stationLabel(station: KitchenStation): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function validatePurchaseOrderDraft(input: {
+  supplierId: string;
+  lines: Array<{ ingredientId: string; quantity: number; unitCost: number }>;
+  suppliers: Supplier[];
+  ingredients: Ingredient[];
+}): string[] {
+  const errors: string[] = [];
+  if (!input.suppliers.some((supplier) => supplier.id === input.supplierId)) {
+    errors.push('Choose a supplier.');
+  }
+  if (input.lines.length === 0) errors.push('Add at least one line.');
+  const seen = new Set<string>();
+  for (const line of input.lines) {
+    const ingredient = input.ingredients.find(
+      (candidate) => candidate.id === line.ingredientId
+    );
+    if (!ingredient) {
+      errors.push('Every line needs an ingredient.');
+      continue;
+    }
+    if (seen.has(line.ingredientId)) {
+      errors.push(`${ingredient.name} appears twice — merge the lines.`);
+    }
+    seen.add(line.ingredientId);
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
+      errors.push(`${ingredient.name}: quantity must be positive.`);
+    }
+    if (!Number.isFinite(line.unitCost) || line.unitCost < 0) {
+      errors.push(`${ingredient.name}: unit cost cannot be negative.`);
+    }
+  }
+  return errors;
+}
+
+export function derivePurchaseOrderStatus(
+  purchaseOrder: PurchaseOrder
+): PurchaseOrderStatus {
+  if (purchaseOrder.status === 'cancelled') return 'cancelled';
+  if (!purchaseOrder.orderedAt) return 'draft';
+  const total = purchaseOrder.lines.reduce(
+    (sum, line) => sum + line.quantity,
+    0
+  );
+  const received = purchaseOrder.lines.reduce(
+    (sum, line) => sum + line.receivedQuantity,
+    0
+  );
+  if (received >= total) return 'received';
+  if (received > 0) return 'partiallyReceived';
+  return 'ordered';
+}
+
+export function purchaseOrderOutstanding(line: PurchaseOrderLine): number {
+  return Math.max(0, line.quantity - line.receivedQuantity);
+}
+
+export function purchaseOrderValue(purchaseOrder: PurchaseOrder): number {
+  return purchaseOrder.lines.reduce(
+    (sum, line) => sum + line.quantity * line.unitCost,
+    0
+  );
+}
+
+export function weightedAverageCost(
+  onHand: number,
+  currentCost: number,
+  receivedQuantity: number,
+  receivedCost: number
+): number {
+  if (receivedQuantity <= 0) return currentCost;
+  const totalQuantity = onHand + receivedQuantity;
+  if (totalQuantity <= 0) return receivedCost;
+  return Math.round(
+    (onHand * currentCost + receivedQuantity * receivedCost) / totalQuantity
+  );
+}
+
+export function prepTimeByStation(
+  orders: Order[]
+): Array<{ station: KitchenStation; averageMinutes: number; count: number }> {
+  const buckets = new Map<KitchenStation, { total: number; count: number }>();
+  for (const order of orders) {
+    for (const line of order.lines) {
+      if (!line.sentAt || !line.readyAt) continue;
+      const minutes =
+        (new Date(line.readyAt).getTime() - new Date(line.sentAt).getTime()) /
+        60_000;
+      if (minutes < 0) continue;
+      const bucket = buckets.get(line.station) ?? { total: 0, count: 0 };
+      bucket.total += minutes;
+      bucket.count += 1;
+      buckets.set(line.station, bucket);
+    }
+  }
+  return (['hotKitchen', 'coldKitchen', 'bar', 'pass'] as const)
+    .filter((station) => buckets.has(station))
+    .map((station) => {
+      const bucket = buckets.get(station)!;
+      return {
+        station,
+        averageMinutes: Math.round((bucket.total / bucket.count) * 10) / 10,
+        count: bucket.count,
+      };
+    });
 }
 
 export function isWorkspaceData(value: unknown): value is WorkspaceData {

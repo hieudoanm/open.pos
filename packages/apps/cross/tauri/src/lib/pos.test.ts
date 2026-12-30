@@ -31,6 +31,12 @@ import {
   usageForOrder,
   usageMovements,
   validateOrder,
+  prepTimeByStation,
+  derivePurchaseOrderStatus,
+  purchaseOrderOutstanding,
+  purchaseOrderValue,
+  validatePurchaseOrderDraft,
+  weightedAverageCost,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order } from './types';
@@ -626,5 +632,139 @@ describe('buy-x-get-y promotions', () => {
       calculateOrderTotals(order, [{ ...bxgy, buyQuantity: 0 }])
         .promotionDiscount
     ).toBe(0);
+  });
+});
+
+describe('purchasing domain', () => {
+  const workspace = createSeedWorkspace();
+
+  it('validates draft purchase orders', () => {
+    const suppliers = workspace.suppliers ?? [];
+    const base = {
+      supplierId: suppliers[0]!.id,
+      suppliers,
+      ingredients: workspace.ingredients,
+    };
+    expect(
+      validatePurchaseOrderDraft({ ...base, supplierId: 'missing', lines: [] })
+    ).toEqual(
+      expect.arrayContaining([
+        'Choose a supplier.',
+        'Add at least one line.',
+      ])
+    );
+    const duplicate = validatePurchaseOrderDraft({
+      ...base,
+      lines: [
+        { ingredientId: 'ing-fresh-milk', quantity: 1, unitCost: 10 },
+        { ingredientId: 'ing-fresh-milk', quantity: 2, unitCost: 10 },
+      ],
+    });
+    expect(duplicate.some((error) => error.includes('appears twice'))).toBe(
+      true
+    );
+    const badQuantity = validatePurchaseOrderDraft({
+      ...base,
+      lines: [{ ingredientId: 'ing-fresh-milk', quantity: 0, unitCost: -5 }],
+    });
+    expect(badQuantity.some((error) => error.includes('positive'))).toBe(true);
+    expect(badQuantity.some((error) => error.includes('negative'))).toBe(true);
+    const unknown = validatePurchaseOrderDraft({
+      ...base,
+      lines: [{ ingredientId: 'nope', quantity: 1, unitCost: 1 }],
+    });
+    expect(unknown).toContain('Every line needs an ingredient.');
+    expect(
+      validatePurchaseOrderDraft({
+        ...base,
+        lines: [{ ingredientId: 'ing-fresh-milk', quantity: 5, unitCost: 30 }],
+      })
+    ).toEqual([]);
+  });
+
+  it('derives purchase order status from ordered and received quantities', () => {
+    const po = (workspace.purchaseOrders ?? [])[0]!;
+    expect(derivePurchaseOrderStatus(po)).toBe('ordered');
+    expect(
+      derivePurchaseOrderStatus({
+        ...po,
+        lines: po.lines.map((line) => ({
+          ...line,
+          receivedQuantity: line.quantity,
+        })),
+      })
+    ).toBe('received');
+    expect(
+      derivePurchaseOrderStatus({
+        ...po,
+        lines: po.lines.map((line, index) => ({
+          ...line,
+          receivedQuantity: index === 0 ? 1 : 0,
+        })),
+      })
+    ).toBe('partiallyReceived');
+    expect(derivePurchaseOrderStatus({ ...po, orderedAt: undefined })).toBe(
+      'draft'
+    );
+    expect(
+      derivePurchaseOrderStatus({ ...po, status: 'cancelled' })
+    ).toBe('cancelled');
+    expect(purchaseOrderOutstanding(po.lines[0]!)).toBe(5000);
+    expect(purchaseOrderValue(po)).toBe(5000 * 38 + 3000 * 65);
+  });
+
+  it('computes weighted average cost on receipt', () => {
+    expect(weightedAverageCost(100, 10, 100, 20)).toBe(15);
+    expect(weightedAverageCost(0, 0, 50, 30)).toBe(30);
+    expect(weightedAverageCost(100, 10, 0, 50)).toBe(10);
+  });
+});
+
+describe('prep time analytics', () => {
+  it('averages sent-to-ready minutes per station', () => {
+    const sentAt = '2027-01-01T10:00:00.000Z';
+    const readyAt = '2027-01-01T10:10:00.000Z';
+    const line = {
+      id: 'l1',
+      menuItemId: 'm1',
+      name: 'Pho',
+      station: 'hotKitchen' as const,
+      quantity: 1,
+      unitPrice: 1000,
+      vatRate: 8,
+      modifiers: [],
+      note: '',
+      status: 'ready' as const,
+      sentAt,
+      readyAt,
+    };
+    const orders = [
+      {
+        id: 'o1',
+        number: 'POS-1',
+        channel: 'dineIn' as const,
+        status: 'completed' as const,
+        lines: [
+          line,
+          { ...line, id: 'l2', readyAt: '2027-01-01T10:20:00.000Z' },
+          { ...line, id: 'l3', sentAt: undefined, readyAt: undefined },
+          {
+            ...line,
+            id: 'l4',
+            station: 'bar' as const,
+            readyAt: undefined,
+          },
+        ],
+        discountAmount: 0,
+        serviceChargeRate: 0,
+        payments: [],
+        openedAt: sentAt,
+      },
+    ];
+    const rows = prepTimeByStation(orders as never);
+    const hot = rows.find((row) => row.station === 'hotKitchen');
+    expect(hot?.averageMinutes).toBe(15);
+    expect(hot?.count).toBe(2);
+    expect(rows.find((row) => row.station === 'bar')).toBeUndefined();
   });
 });

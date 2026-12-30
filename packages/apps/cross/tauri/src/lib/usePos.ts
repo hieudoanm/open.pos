@@ -7,6 +7,7 @@ import {
   calculateOrderTotals,
   canCancelLine,
   deriveOrderStatus,
+  derivePurchaseOrderStatus,
   isWorkspaceData,
   loyaltyPointsForTotal,
   makeId,
@@ -19,6 +20,8 @@ import {
   validateMenuItemDraft,
   validateModifierGroupDraft,
   validateOrder,
+  validatePurchaseOrderDraft,
+  weightedAverageCost,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type {
@@ -40,8 +43,10 @@ import type {
   OrderChannel,
   Payment,
   PaymentMethod,
+  PurchaseOrder,
   Reservation,
   StockMovement,
+  Supplier,
   WorkspaceData,
 } from './types';
 
@@ -154,6 +159,23 @@ export interface PosState {
     area: string;
     capacity: number;
   }) => string;
+  createSupplier: (input: {
+    name: string;
+    phone: string;
+    note: string;
+  }) => string;
+  toggleSupplier: (supplierId: string) => void;
+  createPurchaseOrder: (input: {
+    supplierId: string;
+    lines: Array<{ ingredientId: string; quantity: number; unitCost: number }>;
+    note: string;
+  }) => string;
+  sendPurchaseOrder: (purchaseOrderId: string) => void;
+  receivePurchaseOrder: (
+    purchaseOrderId: string,
+    receipts: Array<{ ingredientId: string; quantity: number }>
+  ) => void;
+  cancelPurchaseOrder: (purchaseOrderId: string) => void;
   recordWaste: (ingredientId: string, quantity: number, note: string) => void;
   createModifierGroup: (input: {
     name: string;
@@ -520,6 +542,10 @@ export function usePos(): PosState {
                         nextStatus === 'sent'
                           ? (item.sentAt ?? new Date().toISOString())
                           : item.sentAt,
+                      readyAt:
+                        nextStatus === 'ready'
+                          ? (item.readyAt ?? new Date().toISOString())
+                          : item.readyAt,
                     }
                   : item
               ),
@@ -1223,6 +1249,218 @@ export function usePos(): PosState {
     [data.tables]
   );
 
+  const createSupplier = useCallback(
+    (input: { name: string; phone: string; note: string }) => {
+      if (!input.name.trim()) throw new Error('Supplier name is required.');
+      const supplier: Supplier = {
+        id: makeId('supplier'),
+        name: input.name.trim(),
+        phone: input.phone.trim(),
+        note: input.note.trim(),
+        active: true,
+      };
+      setData((current) => ({
+        ...current,
+        suppliers: [supplier, ...(current.suppliers ?? [])],
+      }));
+      return supplier.id;
+    },
+    []
+  );
+
+  const toggleSupplier = useCallback((supplierId: string) => {
+    setData((current) => ({
+      ...current,
+      suppliers: (current.suppliers ?? []).map((supplier) =>
+        supplier.id === supplierId
+          ? { ...supplier, active: !supplier.active }
+          : supplier
+      ),
+    }));
+  }, []);
+
+  const createPurchaseOrder = useCallback(
+    (input: {
+      supplierId: string;
+      lines: Array<{ ingredientId: string; quantity: number; unitCost: number }>;
+      note: string;
+    }) => {
+      const errors = validatePurchaseOrderDraft({
+        supplierId: input.supplierId,
+        lines: input.lines,
+        suppliers: data.suppliers ?? [],
+        ingredients: data.ingredients,
+      });
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const numeric = (data.purchaseOrders ?? [])
+        .map((po) => Number(po.number.replace(/^PO-/, '')))
+        .filter((value) => Number.isFinite(value));
+      const nextNumber = (numeric.length === 0 ? 0 : Math.max(...numeric)) + 1;
+      const purchaseOrder: PurchaseOrder = {
+        id: makeId('po'),
+        number: `PO-${nextNumber.toString().padStart(4, '0')}`,
+        supplierId: input.supplierId,
+        status: 'draft',
+        lines: input.lines.map((line) => ({
+          ingredientId: line.ingredientId,
+          quantity: line.quantity,
+          unitCost: line.unitCost,
+          receivedQuantity: 0,
+        })),
+        note: input.note.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        purchaseOrders: [purchaseOrder, ...(current.purchaseOrders ?? [])],
+      }));
+      return purchaseOrder.id;
+    },
+    [data.suppliers, data.ingredients, data.purchaseOrders]
+  );
+
+  const sendPurchaseOrder = useCallback((purchaseOrderId: string) => {
+    setData((current) => ({
+      ...current,
+      purchaseOrders: (current.purchaseOrders ?? []).map((po) => {
+        if (po.id !== purchaseOrderId) return po;
+        if (po.status !== 'draft') return po;
+        return {
+          ...po,
+          status: 'ordered',
+          orderedAt: new Date().toISOString(),
+        };
+      }),
+    }));
+  }, []);
+
+  const receivePurchaseOrder = useCallback(
+    (
+      purchaseOrderId: string,
+      receipts: Array<{ ingredientId: string; quantity: number }>
+    ) => {
+      const po = (data.purchaseOrders ?? []).find(
+        (candidate) => candidate.id === purchaseOrderId
+      );
+      if (!po) throw new Error('Purchase order not found.');
+      if (po.status === 'draft') {
+        throw new Error('Send the purchase order before receiving.');
+      }
+      if (po.status === 'received' || po.status === 'cancelled') {
+        throw new Error('This purchase order is already closed.');
+      }
+      const now = new Date().toISOString();
+      const movements: StockMovement[] = [];
+      const deltas = new Map<string, { quantity: number; unitCost: number }>();
+      for (const receipt of receipts) {
+        const line = po.lines.find(
+          (candidate) => candidate.ingredientId === receipt.ingredientId
+        );
+        if (!line) throw new Error('Receipt references an unknown line.');
+        const ingredient = data.ingredients.find(
+          (candidate) => candidate.id === receipt.ingredientId
+        );
+        if (!ingredient) throw new Error('Ingredient not found.');
+        if (!Number.isFinite(receipt.quantity) || receipt.quantity < 0) {
+          throw new Error(`${ingredient.name}: quantity cannot be negative.`);
+        }
+        const outstanding = line.quantity - line.receivedQuantity;
+        if (receipt.quantity > outstanding) {
+          throw new Error(
+            `${ingredient.name}: cannot receive more than the outstanding ${outstanding} ${ingredient.unit}.`
+          );
+        }
+        if (receipt.quantity === 0) continue;
+        deltas.set(line.ingredientId, {
+          quantity: receipt.quantity,
+          unitCost: line.unitCost,
+        });
+      }
+      if (deltas.size === 0) {
+        throw new Error('Enter a quantity for at least one line.');
+      }
+      setData((current) => {
+        for (const [ingredientId, delta] of deltas) {
+          const ingredient = current.ingredients.find(
+            (candidate) => candidate.id === ingredientId
+          );
+          if (!ingredient) continue;
+          movements.push({
+            id: makeId('move'),
+            ingredientId,
+            type: 'purchase',
+            quantity: delta.quantity,
+            unitCost: delta.unitCost,
+            reference: po.number,
+            note: `Received against ${po.number}`,
+            createdAt: now,
+          });
+        }
+        const nextIngredients = current.ingredients.map((ingredient) => {
+          const delta = deltas.get(ingredient.id);
+          if (!delta) return ingredient;
+          return {
+            ...ingredient,
+            onHand: ingredient.onHand + delta.quantity,
+            unitCost: weightedAverageCost(
+              ingredient.onHand,
+              ingredient.unitCost,
+              delta.quantity,
+              delta.unitCost
+            ),
+          };
+        });
+        const nextPos = (current.purchaseOrders ?? []).map((candidate) => {
+          if (candidate.id !== purchaseOrderId) return candidate;
+          const updated = {
+            ...candidate,
+            lines: candidate.lines.map((line) => {
+              const delta = deltas.get(line.ingredientId);
+              if (!delta) return line;
+              return {
+                ...line,
+                receivedQuantity: line.receivedQuantity + delta.quantity,
+              };
+            }),
+          };
+          const status = derivePurchaseOrderStatus({ ...updated, orderedAt: updated.orderedAt ?? now });
+          return {
+            ...updated,
+            status,
+            receivedAt: status === 'received' ? now : candidate.receivedAt,
+          };
+        });
+        return {
+          ...current,
+          ingredients: nextIngredients,
+          purchaseOrders: nextPos,
+          stockMovements: [...movements.reverse(), ...current.stockMovements],
+        };
+      });
+    },
+    [data.purchaseOrders, data.ingredients]
+  );
+
+  const cancelPurchaseOrder = useCallback((purchaseOrderId: string) => {
+    setData((current) => {
+      const po = (current.purchaseOrders ?? []).find(
+        (candidate) => candidate.id === purchaseOrderId
+      );
+      if (!po) return current;
+      if (po.lines.some((line) => line.receivedQuantity > 0)) {
+        throw new Error('Cannot cancel after partial receiving.');
+      }
+      return {
+        ...current,
+        purchaseOrders: (current.purchaseOrders ?? []).map((candidate) =>
+          candidate.id === purchaseOrderId
+            ? { ...candidate, status: 'cancelled' as const }
+            : candidate
+        ),
+      };
+    });
+  }, []);
+
   const recordWaste = useCallback(
     (ingredientId: string, quantity: number, note: string) => {
       const ingredient = data.ingredients.find(
@@ -1624,6 +1862,12 @@ export function usePos(): PosState {
     openShift,
     closeShift,
     receiveStock,
+    createSupplier,
+    toggleSupplier,
+    createPurchaseOrder,
+    sendPurchaseOrder,
+    receivePurchaseOrder,
+    cancelPurchaseOrder,
     createCustomer,
     createCategory,
     createMenuItem,

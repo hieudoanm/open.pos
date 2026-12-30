@@ -30,6 +30,7 @@ import {
   PiWarningCircle,
   PiBookOpenText,
   PiPrinter,
+  PiTruck,
 } from 'react-icons/pi';
 
 import {
@@ -48,6 +49,9 @@ import {
   openKitchenLines,
   paymentLabel,
   paymentTotals,
+  prepTimeByStation,
+  purchaseOrderOutstanding,
+  purchaseOrderValue,
   salesByCategory,
   salesByChannel,
   shiftMetrics,
@@ -69,6 +73,7 @@ import type {
   Order,
   OrderChannel,
   PaymentMethod,
+  PurchaseOrder,
   TableStatus,
   WorkspaceData,
 } from '@/lib/types';
@@ -80,6 +85,7 @@ type ModuleId =
   | 'tables'
   | 'kitchen'
   | 'inventory'
+  | 'purchasing'
   | 'customers'
   | 'reservations'
   | 'orders'
@@ -93,6 +99,7 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof PiGauge }> = [
   { id: 'tables', label: 'Tables', icon: PiTable },
   { id: 'kitchen', label: 'Kitchen display', icon: PiCookingPot },
   { id: 'inventory', label: 'Inventory', icon: PiPackage },
+  { id: 'purchasing', label: 'Purchasing', icon: PiTruck },
   { id: 'customers', label: 'Customers', icon: PiUsers },
   { id: 'reservations', label: 'Reservations', icon: PiCalendarCheck },
   { id: 'orders', label: 'Online orders', icon: PiGlobe },
@@ -337,6 +344,19 @@ export default function PosApp() {
   );
   const [menuRecipeIngredientId, setMenuRecipeIngredientId] = useState('');
   const [menuRecipeQuantity, setMenuRecipeQuantity] = useState('');
+  const [supplierName, setSupplierName] = useState('');
+  const [supplierPhone, setSupplierPhone] = useState('');
+  const [supplierNote, setSupplierNote] = useState('');
+  const [poSupplierId, setPoSupplierId] = useState('');
+  const [poNote, setPoNote] = useState('');
+  const [poLines, setPoLines] = useState<
+    Array<{ ingredientId: string; quantity: string; unitCost: string }>
+  >([{ ingredientId: '', quantity: '', unitCost: '' }]);
+  const [expandedPoId, setExpandedPoId] = useState<string | null>(null);
+  const [receiveQuantities, setReceiveQuantities] = useState<
+    Record<string, string>
+  >({});
+  const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
   const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy'>('percent');
@@ -3181,6 +3201,407 @@ export default function PosApp() {
     );
   }
 
+  function renderPurchasingScreen() {
+    const suppliers = data.suppliers ?? [];
+    const purchaseOrders = data.purchaseOrders ?? [];
+    const supplierNameFor = (id: string) =>
+      suppliers.find((supplier) => supplier.id === id)?.name ?? 'Unknown';
+    const submitSupplier = (event: FormEvent) => {
+      event.preventDefault();
+      run(
+        () =>
+          pos.createSupplier({
+            name: supplierName,
+            phone: supplierPhone,
+            note: supplierNote,
+          }),
+        'Supplier added.'
+      );
+      setSupplierName('');
+      setSupplierPhone('');
+      setSupplierNote('');
+    };
+    const submitPurchaseOrder = (event: FormEvent) => {
+      event.preventDefault();
+      run(
+        () =>
+          pos.createPurchaseOrder({
+            supplierId: poSupplierId,
+            note: poNote,
+            lines: poLines
+              .filter((line) => line.ingredientId)
+              .map((line) => ({
+                ingredientId: line.ingredientId,
+                quantity: Number(line.quantity),
+                unitCost: Number(line.unitCost),
+              })),
+          }),
+        'Purchase order drafted.'
+      );
+      setPoLines([{ ingredientId: '', quantity: '', unitCost: '' }]);
+      setPoNote('');
+    };
+    const statusBadge = (status: PurchaseOrder['status']) => {
+      const styles: Record<PurchaseOrder['status'], string> = {
+        draft: 'badge-ghost',
+        ordered: 'badge-info',
+        partiallyReceived: 'badge-warning',
+        received: 'badge-success',
+        cancelled: 'badge-error',
+      };
+      const labels: Record<PurchaseOrder['status'], string> = {
+        draft: 'draft',
+        ordered: 'ordered',
+        partiallyReceived: 'partial',
+        received: 'received',
+        cancelled: 'cancelled',
+      };
+      return (
+        <span className={`badge badge-sm ${styles[status]}`}>
+          {labels[status]}
+        </span>
+      );
+    };
+    return (
+      <div className="grid gap-5 xl:grid-cols-[360px_1fr]">
+        <div className="space-y-5">
+          <Card>
+            <h2 className="text-lg font-black">Suppliers</h2>
+            <form className="mt-4 space-y-3" onSubmit={submitSupplier}>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Supplier name"
+                value={supplierName}
+                onChange={(event) => setSupplierName(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Phone"
+                value={supplierPhone}
+                onChange={(event) => setSupplierPhone(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Note (optional)"
+                value={supplierNote}
+                onChange={(event) => setSupplierNote(event.target.value)}
+              />
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Add supplier
+              </button>
+            </form>
+            <div className="mt-4 space-y-2">
+              {suppliers.map((supplier) => (
+                <div
+                  key={supplier.id}
+                  className="border-base-300 flex items-center justify-between rounded-xl border px-3 py-2">
+                  <div>
+                    <div className="text-sm font-bold">{supplier.name}</div>
+                    <div className="text-base-content/45 text-xs">
+                      {supplier.phone}
+                      {supplier.note ? ` · ${supplier.note}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    className={`badge badge-sm cursor-pointer border-0 ${supplier.active ? 'badge-success' : 'badge-ghost'}`}
+                    onClick={() => pos.toggleSupplier(supplier.id)}>
+                    {supplier.active ? 'active' : 'inactive'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">New purchase order</h2>
+            <form className="mt-4 space-y-3" onSubmit={submitPurchaseOrder}>
+              <select
+                className="select select-bordered select-sm w-full"
+                aria-label="Purchase order supplier"
+                value={poSupplierId}
+                onChange={(event) => setPoSupplierId(event.target.value)}>
+                <option value="">Choose supplier…</option>
+                {suppliers
+                  .filter((supplier) => supplier.active)
+                  .map((supplier) => (
+                    <option key={supplier.id} value={supplier.id}>
+                      {supplier.name}
+                    </option>
+                  ))}
+              </select>
+              {poLines.map((line, index) => (
+                <div key={index} className="grid grid-cols-[1fr_64px_88px_28px] gap-1">
+                  <select
+                    className="select select-bordered select-xs"
+                    aria-label={`Line ${index + 1} ingredient`}
+                    value={line.ingredientId}
+                    onChange={(event) => {
+                      const ingredient = data.ingredients.find(
+                        (candidate) => candidate.id === event.target.value
+                      );
+                      setPoLines((current) =>
+                        current.map((candidate, position) =>
+                          position === index
+                            ? {
+                                ...candidate,
+                                ingredientId: event.target.value,
+                                unitCost: candidate.unitCost || String(ingredient?.unitCost ?? ''),
+                              }
+                            : candidate
+                        )
+                      );
+                    }}>
+                    <option value="">Ingredient…</option>
+                    {data.ingredients.map((ingredient) => (
+                      <option key={ingredient.id} value={ingredient.id}>
+                        {ingredient.name} ({ingredient.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input input-bordered input-xs"
+                    type="number"
+                    min="0"
+                    placeholder="Qty"
+                    aria-label={`Line ${index + 1} quantity`}
+                    value={line.quantity}
+                    onChange={(event) =>
+                      setPoLines((current) =>
+                        current.map((candidate, position) =>
+                          position === index
+                            ? { ...candidate, quantity: event.target.value }
+                            : candidate
+                        )
+                      )
+                    }
+                  />
+                  <input
+                    className="input input-bordered input-xs"
+                    type="number"
+                    min="0"
+                    placeholder="Cost"
+                    aria-label={`Line ${index + 1} unit cost`}
+                    value={line.unitCost}
+                    onChange={(event) =>
+                      setPoLines((current) =>
+                        current.map((candidate, position) =>
+                          position === index
+                            ? { ...candidate, unitCost: event.target.value }
+                            : candidate
+                        )
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs px-1"
+                    aria-label={`Remove line ${index + 1}`}
+                    disabled={poLines.length === 1}
+                    onClick={() =>
+                      setPoLines((current) =>
+                        current.filter((_, position) => position !== index)
+                      )
+                    }>
+                    <PiTrash />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() =>
+                  setPoLines((current) => [
+                    ...current,
+                    { ingredientId: '', quantity: '', unitCost: '' },
+                  ])
+                }>
+                <PiPlus /> Add line
+              </button>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Note (optional)"
+                value={poNote}
+                onChange={(event) => setPoNote(event.target.value)}
+              />
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Draft purchase order
+              </button>
+            </form>
+          </Card>
+        </div>
+        <Card>
+          <h2 className="text-lg font-black">Purchase orders</h2>
+          {purchaseOrders.length === 0 ? (
+            <div className="border-base-300 mt-4 grid place-items-center rounded-2xl border border-dashed py-10 text-center">
+              <p className="text-base-content/50 text-sm">
+                No purchase orders yet — draft one from the form.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {purchaseOrders.map((po) => {
+                const expanded = expandedPoId === po.id;
+                const receivable =
+                  po.status === 'ordered' || po.status === 'partiallyReceived';
+                return (
+                  <div
+                    key={po.id}
+                    className="border-base-300 rounded-2xl border p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono font-bold">{po.number}</span>
+                        {statusBadge(po.status)}
+                        <span className="text-sm">
+                          {supplierNameFor(po.supplierId)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold">
+                          {formatVnd(purchaseOrderValue(po))}
+                        </span>
+                        {po.status === 'draft' ? (
+                          <button
+                            className="btn btn-primary btn-xs"
+                            onClick={() =>
+                              run(
+                                () => pos.sendPurchaseOrder(po.id),
+                                `${po.number} sent to supplier.`
+                              )
+                            }>
+                            Send to supplier
+                          </button>
+                        ) : null}
+                        {receivable ? (
+                          <button
+                            className="btn btn-outline btn-xs"
+                            onClick={() => {
+                              if (expanded) {
+                                setExpandedPoId(null);
+                              } else {
+                                setExpandedPoId(po.id);
+                                setReceiveQuantities(
+                                  Object.fromEntries(
+                                    po.lines.map((line) => [
+                                      line.ingredientId,
+                                      String(purchaseOrderOutstanding(line)),
+                                    ])
+                                  )
+                                );
+                              }
+                            }}>
+                            {expanded ? 'Close receiving' : 'Receive'}
+                          </button>
+                        ) : null}
+                        {(po.status === 'draft' || po.status === 'ordered') &&
+                        !po.lines.some((line) => line.receivedQuantity > 0) ? (
+                          <button
+                            className="btn btn-ghost btn-xs text-error"
+                            onClick={() =>
+                              run(
+                                () => pos.cancelPurchaseOrder(po.id),
+                                `${po.number} cancelled.`
+                              )
+                            }>
+                            Cancel
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    {po.note ? (
+                      <p className="text-base-content/45 mt-1 text-xs">
+                        {po.note}
+                      </p>
+                    ) : null}
+                    <div className="mt-3 space-y-1">
+                      {po.lines.map((line) => {
+                        const ingredient = data.ingredients.find(
+                          (candidate) => candidate.id === line.ingredientId
+                        );
+                        return (
+                          <div
+                            key={line.ingredientId}
+                            className="flex items-center justify-between text-sm">
+                            <span>
+                              {ingredient?.name ?? line.ingredientId}
+                            </span>
+                            <span className="font-mono text-xs">
+                              {line.receivedQuantity}/{line.quantity}{' '}
+                              {ingredient?.unit} · {formatVnd(line.unitCost)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {expanded && receivable ? (
+                      <form
+                        className="border-base-300 mt-3 space-y-2 border-t border-dashed pt-3"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          run(
+                            () =>
+                              pos.receivePurchaseOrder(
+                                po.id,
+                                po.lines.map((line) => ({
+                                  ingredientId: line.ingredientId,
+                                  quantity: Number(
+                                    receiveQuantities[line.ingredientId] ?? 0
+                                  ),
+                                }))
+                              ),
+                            'Delivery received.'
+                          );
+                          setExpandedPoId(null);
+                        }}>
+                        {po.lines
+                          .filter((line) => purchaseOrderOutstanding(line) > 0)
+                          .map((line) => {
+                            const ingredient = data.ingredients.find(
+                              (candidate) => candidate.id === line.ingredientId
+                            );
+                            return (
+                              <div
+                                key={line.ingredientId}
+                                className="grid grid-cols-[1fr_120px] items-center gap-2">
+                                <span className="text-sm">
+                                  {ingredient?.name} — outstanding{' '}
+                                  {purchaseOrderOutstanding(line)}{' '}
+                                  {ingredient?.unit}
+                                </span>
+                                <input
+                                  className="input input-bordered input-xs"
+                                  type="number"
+                                  min="0"
+                                  max={purchaseOrderOutstanding(line)}
+                                  aria-label={`Receive quantity for ${ingredient?.name}`}
+                                  value={
+                                    receiveQuantities[line.ingredientId] ?? ''
+                                  }
+                                  onChange={(event) =>
+                                    setReceiveQuantities((current) => ({
+                                      ...current,
+                                      [line.ingredientId]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            );
+                          })}
+                        <button
+                          className="btn btn-primary btn-xs"
+                          type="submit">
+                          Record delivery
+                        </button>
+                      </form>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
   function renderReportsScreen() {
     const shift = currentShift ? shiftMetrics(data.orders, currentShift) : null;
     const channels = salesByChannel(data.orders);
@@ -3287,6 +3708,82 @@ export default function PosApp() {
                 </div>
               ))}
             </div>
+          </Card>
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card>
+            <h2 className="text-lg font-black">Kitchen prep time</h2>
+            {(() => {
+              const prep = prepTimeByStation(data.orders);
+              if (prep.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed production yet — averages appear once items
+                    reach ready.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-4 space-y-3">
+                  {prep.map((row) => (
+                    <div
+                      key={row.station}
+                      className="flex items-center justify-between text-sm">
+                      <span>
+                        {stationLabel(row.station)}
+                        <span className="text-base-content/40 ml-2 text-xs">
+                          {row.count} items
+                        </span>
+                      </span>
+                      <span className="font-mono font-bold">
+                        {row.averageMinutes} min
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Shift Z-reports</h2>
+            {data.shifts.length === 0 ? (
+              <p className="text-base-content/50 mt-4 text-sm">
+                No shifts recorded yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2">
+                {[...data.shifts]
+                  .sort(
+                    (a, b) =>
+                      new Date(b.openedAt).getTime() -
+                      new Date(a.openedAt).getTime()
+                  )
+                  .slice(0, 6)
+                  .map((shift) => (
+                    <div
+                      key={shift.id}
+                      className="border-base-300 flex items-center justify-between rounded-xl border px-3 py-2">
+                      <div>
+                        <div className="text-sm font-bold">
+                          {shift.label}
+                          <span
+                            className={`badge badge-xs ml-2 ${shift.status === 'open' ? 'badge-success' : 'badge-ghost'}`}>
+                            {shift.status}
+                          </span>
+                        </div>
+                        <div className="text-base-content/45 text-xs">
+                          {shift.cashier} · {formatTime(shift.openedAt)}
+                        </div>
+                      </div>
+                      <button
+                        className="btn btn-outline btn-xs"
+                        onClick={() => setZReportShiftId(shift.id)}>
+                        <PiPrinter /> Z-report
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
           </Card>
         </div>
         <div className="grid gap-5 lg:grid-cols-2">
@@ -3664,6 +4161,11 @@ export default function PosApp() {
       description:
         'Ingredient stock, recipe-driven usage, receiving and reorder alerts.',
     },
+    purchasing: {
+      title: 'Purchasing',
+      description:
+        'Suppliers, purchase orders and delivery receiving with weighted-average costing.',
+    },
     customers: {
       title: 'Customers',
       description:
@@ -3704,15 +4206,17 @@ export default function PosApp() {
               ? renderKitchenScreen()
               : activeModule === 'inventory'
                 ? renderInventoryScreen()
-                : activeModule === 'customers'
-                  ? renderCustomersScreen()
-                  : activeModule === 'reservations'
-                    ? renderReservationsScreen()
-                    : activeModule === 'orders'
-                      ? renderOrdersScreen()
-                      : activeModule === 'reports'
-                        ? renderReportsScreen()
-                        : renderSettingsScreen();
+                : activeModule === 'purchasing'
+                  ? renderPurchasingScreen()
+                  : activeModule === 'customers'
+                    ? renderCustomersScreen()
+                    : activeModule === 'reservations'
+                      ? renderReservationsScreen()
+                      : activeModule === 'orders'
+                        ? renderOrdersScreen()
+                        : activeModule === 'reports'
+                          ? renderReportsScreen()
+                          : renderSettingsScreen();
 
   if (!pos.hydrated) {
     return <LoadingSkeleton />;
@@ -3943,6 +4447,134 @@ export default function PosApp() {
           </nav>
         </div>
       ) : null}
+      {zReportShiftId
+        ? (() => {
+            const shift = data.shifts.find(
+              (candidate) => candidate.id === zReportShiftId
+            );
+            if (!shift) return null;
+            const metrics = shiftMetrics(data.orders, shift);
+            const variance =
+              shift.closingCash != null
+                ? shift.closingCash - metrics.expectedCash
+                : null;
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close Z-report"
+                  onClick={() => setZReportShiftId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                  <div className="card-body">
+                    <div className="text-center">
+                      <h2 className="text-xl font-black">
+                        {data.restaurant.name}
+                      </h2>
+                      <p className="text-base-content/50 text-xs">
+                        Shift Z-report
+                      </p>
+                      <p className="mt-2 font-mono text-sm font-bold">
+                        {shift.label}
+                      </p>
+                      <p className="text-base-content/50 font-mono text-xs">
+                        {shift.cashier} · opened {formatTime(shift.openedAt)}
+                        {shift.closedAt
+                          ? ` · closed ${formatTime(shift.closedAt)}`
+                          : ' · still open'}
+                      </p>
+                    </div>
+                    <div className="border-base-300 mt-4 space-y-1 border-t border-dashed pt-4 text-sm">
+                      <div className="flex justify-between">
+                        <span>Orders completed</span>
+                        <span className="font-mono">{metrics.orderCount}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Gross sales</span>
+                        <span className="font-mono">
+                          {formatVnd(metrics.grossSales)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between font-bold">
+                        <span>Net sales</span>
+                        <span className="font-mono">
+                          {formatVnd(metrics.netSales)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Average ticket</span>
+                        <span className="font-mono">
+                          {formatVnd(metrics.averageTicket)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="border-base-300 mt-2 space-y-1 border-t border-dashed pt-3 text-sm">
+                      {(Object.entries(metrics.payments) as Array<
+                        [PaymentMethod, number]
+                      >).map(([method, amount]) => (
+                        <div key={method} className="flex justify-between">
+                          <span>{paymentLabel(method)}</span>
+                          <span className="font-mono">
+                            {formatVnd(amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border-base-300 mt-2 space-y-1 border-t border-dashed pt-3 text-sm">
+                      <div className="flex justify-between">
+                        <span>Opening cash</span>
+                        <span className="font-mono">
+                          {formatVnd(shift.openingCash)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between font-bold">
+                        <span>Expected cash</span>
+                        <span className="font-mono">
+                          {formatVnd(metrics.expectedCash)}
+                        </span>
+                      </div>
+                      {shift.closingCash != null ? (
+                        <>
+                          <div className="flex justify-between">
+                            <span>Counted cash</span>
+                            <span className="font-mono">
+                              {formatVnd(shift.closingCash)}
+                            </span>
+                          </div>
+                          <div
+                            className={`flex justify-between font-bold ${variance === 0 ? '' : 'text-error'}`}>
+                            <span>Variance</span>
+                            <span className="font-mono">
+                              {variance != null && variance > 0 ? '+' : ''}
+                              {formatVnd(variance ?? 0)}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-base-content/45 text-xs">
+                          Shift not yet closed — count cash at close to
+                          reconcile variance.
+                        </p>
+                      )}
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-2">
+                      <button
+                        className="btn btn-outline btn-sm"
+                        onClick={() => window.print()}>
+                        <PiPrinter /> Print
+                      </button>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setZReportShiftId(null)}>
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {receiptOrderId
         ? (() => {
             const order = data.orders.find(

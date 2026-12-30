@@ -91,6 +91,7 @@ try {
     ['Tables', '06-tables.png'],
     ['Kitchen display', '07-kitchen-display.png'],
     ['Inventory', '08-inventory.png'],
+    ['Purchasing', '14-purchasing.png'],
     ['Customers', '09-customers.png'],
     ['Reservations', '10-reservations.png'],
     ['Online orders', '13-online-orders.png'],

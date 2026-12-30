@@ -482,6 +482,47 @@ export function createSeedWorkspace(): WorkspaceData {
       { id: 'staff-minh', name: 'Minh Le', role: 'cashier', pin: '2468', active: true },
       { id: 'staff-an', name: 'An Vo', role: 'server', pin: '1111', active: true },
     ],
+    suppliers: [
+      {
+        id: 'sup-metrocoffee',
+        name: 'Metro Coffee Roasters',
+        phone: '028 3844 5555',
+        note: 'Beans and tea, weekly delivery',
+        active: true,
+      },
+      {
+        id: 'sup-dalatmilk',
+        name: 'Dalat Milk Co.',
+        phone: '0263 3822 111',
+        note: 'Fresh dairy every morning',
+        active: true,
+      },
+    ],
+    purchaseOrders: [
+      {
+        id: 'po-demo-1',
+        number: 'PO-0001',
+        supplierId: 'sup-dalatmilk',
+        status: 'ordered',
+        lines: [
+          {
+            ingredientId: 'ing-fresh-milk',
+            quantity: 5000,
+            unitCost: 38,
+            receivedQuantity: 0,
+          },
+          {
+            ingredientId: 'ing-condensed-milk',
+            quantity: 3000,
+            unitCost: 65,
+            receivedQuantity: 0,
+          },
+        ],
+        note: 'Monday dairy top-up',
+        createdAt: minutesAgo(180),
+        orderedAt: minutesAgo(170),
+      },
+    ],
     promotions: [
       {
         id: 'promo-happy-hour',

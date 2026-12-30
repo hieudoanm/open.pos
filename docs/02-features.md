@@ -46,7 +46,7 @@
 ## Near-term candidates
 
 - promotion rules beyond bxgy (bundle pricing, second-cheapest-free)
-- ingredient internal transfer workflows
+- ingredient internal transfer workflows between storage locations
 - automated online-order adapters (GrabFood/ShopeeFood/webhook endpoints)
 - hardware abstraction for receipt printers and cash drawers
 - kitchen audio escalation for late tickets
