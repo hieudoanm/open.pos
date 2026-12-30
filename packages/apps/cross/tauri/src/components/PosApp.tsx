@@ -258,9 +258,8 @@ export default function PosApp() {
     data.categories[0]?.id ?? ''
   );
   const [discountInput, setDiscountInput] = useState('0');
-  const [tenders, setTenders] = useState<
-    Array<{ method: PaymentMethod; amount: string }>
-  >([{ method: 'cash', amount: '' }]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentAmount, setPaymentAmount] = useState('');
   const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
   const [customizingItemId, setCustomizingItemId] = useState<string | null>(
     null
@@ -767,6 +766,39 @@ export default function PosApp() {
                         {line.status}
                       </span>
                     </div>
+                    {line.status === 'queued' ? (
+                      <label className="mt-2 flex items-center gap-2">
+                        <span className="text-base-content/45 text-xs">
+                          Line discount
+                        </span>
+                        <input
+                          className="input input-bordered input-xs w-24 text-right font-mono"
+                          type="number"
+                          min="0"
+                          key={`${line.id}-${line.discountAmount ?? 0}`}
+                          defaultValue={line.discountAmount ?? 0}
+                          aria-label={`${line.name} discount`}
+                          onBlur={(event) => {
+                            const amount = Number(event.target.value) || 0;
+                            if (amount !== (line.discountAmount ?? 0)) {
+                              run(
+                                () =>
+                                  pos.setLineDiscount(
+                                    selectedOrder.id,
+                                    line.id,
+                                    amount
+                                  ),
+                                'Line discount updated.'
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+                    ) : line.discountAmount ? (
+                      <p className="text-error/80 mt-2 text-xs">
+                        Discounted −{formatVnd(line.discountAmount)}
+                      </p>
+                    ) : null}
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <div className="join">
                         <button
@@ -888,124 +920,135 @@ export default function PosApp() {
               <div className="mt-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-base-content/55 text-sm font-bold">
-                    Tenders
+                    Payments
                   </span>
-                  <button
-                    className="btn btn-ghost btn-xs"
-                    onClick={() =>
-                      setTenders((current) => [
-                        ...current,
-                        {
-                          method:
-                            current.length === 0
-                              ? 'cash'
-                              : (['card', 'bankTransfer', 'eWallet'] as const)[
-                                  (current.length - 1) % 3
-                                ],
-                          amount: '',
-                        },
-                      ])
-                    }>
-                    <PiPlus /> Add tender
-                  </button>
-                </div>
-                {tenders.map((tender, index) => (
-                  <div
-                    key={index}
-                    className="grid grid-cols-[1fr_110px_28px] gap-2">
-                    <select
-                      className="select select-bordered select-sm"
-                      value={tender.method}
-                      onChange={(event) =>
-                        setTenders((current) =>
-                          current.map((row, rowIndex) =>
-                            rowIndex === index
-                              ? {
-                                  ...row,
-                                  method: event.target.value as PaymentMethod,
-                                }
-                              : row
+                  <div className="flex items-center gap-1">
+                    {[2, 3, 4].map((ways) => (
+                      <button
+                        key={ways}
+                        className="btn btn-ghost btn-xs"
+                        disabled={totals.balance <= 0}
+                        onClick={() =>
+                          setPaymentAmount(
+                            String(Math.ceil(totals.balance / ways))
                           )
-                        )
-                      }>
-                      {(
-                        [
-                          'cash',
-                          'card',
-                          'bankTransfer',
-                          'eWallet',
-                        ] as PaymentMethod[]
-                      ).map((method) => (
-                        <option key={method} value={method}>
-                          {paymentLabel(method)}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      className="input input-bordered input-sm text-right font-mono"
-                      type="number"
-                      min="0"
-                      placeholder={
-                        index === 0 ? String(Math.max(0, totals.balance)) : '0'
-                      }
-                      value={tender.amount}
-                      onChange={(event) =>
-                        setTenders((current) =>
-                          current.map((row, rowIndex) =>
-                            rowIndex === index
-                              ? { ...row, amount: event.target.value }
-                              : row
-                          )
-                        )
-                      }
-                    />
+                        }>
+                        1/{ways}
+                      </button>
+                    ))}
                     <button
-                      className="btn btn-ghost btn-xs text-error"
-                      aria-label="Remove tender"
-                      disabled={tenders.length === 1}
+                      className="btn btn-ghost btn-xs"
+                      disabled={totals.balance <= 0}
                       onClick={() =>
-                        setTenders((current) =>
-                          current.filter((_, rowIndex) => rowIndex !== index)
-                        )
+                        setPaymentAmount(String(Math.max(0, totals.balance)))
                       }>
-                      <PiTrash />
+                      Exact
                     </button>
                   </div>
-                ))}
-                {(() => {
-                  const tendered = tenders.reduce(
-                    (sum, tender, index) =>
-                      sum +
-                      (Number(tender.amount) ||
-                        (index === 0 && tenders.length === 1
-                          ? Math.max(0, totals.balance)
-                          : 0)),
-                    0
-                  );
-                  const change = changeDue(totals.balance, tendered);
-                  return (
-                    <div className="text-sm">
-                      <div className="flex justify-between">
-                        <span className="text-base-content/55">Tendered</span>
-                        <span className="font-mono">{formatVnd(tendered)}</span>
-                      </div>
-                      {change > 0 ? (
-                        <div className="text-success flex justify-between font-bold">
-                          <span>Change due</span>
-                          <span className="font-mono">{formatVnd(change)}</span>
-                        </div>
-                      ) : null}
-                      {tendered < totals.balance ? (
-                        <div className="text-error flex justify-between">
-                          <span>Remaining</span>
-                          <span className="font-mono">
-                            {formatVnd(totals.balance - tendered)}
+                </div>
+                {selectedOrder.payments.length > 0 ? (
+                  <div className="space-y-1">
+                    {selectedOrder.payments.map((payment) => (
+                      <div
+                        key={payment.id}
+                        className="border-base-300 flex items-center justify-between rounded-lg border border-dashed px-3 py-1.5 text-sm">
+                        <span>{paymentLabel(payment.method)}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="font-mono font-bold">
+                            {formatVnd(payment.amount)}
                           </span>
-                        </div>
-                      ) : null}
+                          <button
+                            className="btn btn-ghost btn-xs text-error"
+                            aria-label={`Remove ${paymentLabel(payment.method)} payment`}
+                            onClick={() =>
+                              run(
+                                () =>
+                                  pos.removePayment(
+                                    selectedOrder.id,
+                                    payment.id
+                                  ),
+                                'Payment removed.'
+                              )
+                            }>
+                            <PiTrash />
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-[1fr_110px_70px] gap-2">
+                  <select
+                    className="select select-bordered select-sm"
+                    value={paymentMethod}
+                    aria-label="Payment method"
+                    onChange={(event) =>
+                      setPaymentMethod(event.target.value as PaymentMethod)
+                    }>
+                    {(
+                      [
+                        'cash',
+                        'card',
+                        'bankTransfer',
+                        'eWallet',
+                      ] as PaymentMethod[]
+                    ).map((method) => (
+                      <option key={method} value={method}>
+                        {paymentLabel(method)}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input input-bordered input-sm text-right font-mono"
+                    type="number"
+                    min="0"
+                    placeholder={String(Math.max(0, totals.balance))}
+                    value={paymentAmount}
+                    aria-label="Payment amount"
+                    onChange={(event) => setPaymentAmount(event.target.value)}
+                  />
+                  <button
+                    className="btn btn-neutral btn-sm"
+                    disabled={
+                      !Number(paymentAmount) || Number(paymentAmount) <= 0
+                    }
+                    onClick={() =>
+                      run(() => {
+                        pos.addPayment(
+                          selectedOrder.id,
+                          paymentMethod,
+                          Number(paymentAmount)
+                        );
+                        setPaymentAmount('');
+                      }, 'Payment recorded.')
+                    }>
+                    <PiPlus /> Add
+                  </button>
+                </div>
+                <div className="text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-base-content/55">Tendered</span>
+                    <span className="font-mono">
+                      {formatVnd(totals.paid)}
+                    </span>
+                  </div>
+                  {changeDue(totals.total, totals.paid) > 0 ? (
+                    <div className="text-success flex justify-between font-bold">
+                      <span>Change due</span>
+                      <span className="font-mono">
+                        {formatVnd(changeDue(totals.total, totals.paid))}
+                      </span>
                     </div>
-                  );
-                })()}
+                  ) : null}
+                  {totals.paid < totals.total ? (
+                    <div className="text-error flex justify-between">
+                      <span>Remaining</span>
+                      <span className="font-mono">
+                        {formatVnd(totals.balance)}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
@@ -1025,27 +1068,20 @@ export default function PosApp() {
                 </button>
                 <button
                   className="btn btn-primary btn-sm"
-                  disabled={selectedOrder.lines.length === 0}
+                  disabled={
+                    selectedOrder.lines.length === 0 ||
+                    totals.paid < totals.total
+                  }
                   onClick={() =>
                     run(() => {
-                      const payments = tenders
-                        .map((tender, index) => ({
-                          method: tender.method,
-                          amount:
-                            Number(tender.amount) ||
-                            (index === 0 && tenders.length === 1
-                              ? Math.max(0, totals.balance)
-                              : 0),
-                        }))
-                        .filter((payment) => payment.amount > 0);
-                      pos.closeOrder(selectedOrder.id, {
-                        discountAmount: Number(discountInput) || 0,
-                        payments,
-                      });
+                      pos.closeOrder(
+                        selectedOrder.id,
+                        Number(discountInput) || 0
+                      );
                       setReceiptOrderId(selectedOrder.id);
                       setSelectedOrderId('');
                       setDiscountInput('0');
-                      setTenders([{ method: 'cash', amount: '' }]);
+                      setPaymentAmount('');
                     }, 'Order completed and inventory consumed.')
                   }>
                   <PiReceipt /> Pay & close
@@ -1063,16 +1099,7 @@ export default function PosApp() {
                 <button
                   className="btn btn-ghost btn-sm"
                   onClick={() =>
-                    setTenders((current) =>
-                      current.map((row, index) =>
-                        index === 0
-                          ? {
-                              ...row,
-                              amount: String(Math.max(0, totals.balance)),
-                            }
-                          : row
-                      )
-                    )
+                    setPaymentAmount(String(Math.max(0, totals.balance)))
                   }>
                   Exact amount
                 </button>
@@ -2873,6 +2900,107 @@ export default function PosApp() {
           </dl>
         </Card>
         <Card>
+          <h2 className="text-lg font-black">Service charge by channel</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            The default rate applies to dine-in service. Set a percentage on a
+            channel to override it, or clear the field to fall back.
+          </p>
+          <div className="mt-4 space-y-2">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span className="font-bold">Default (dine-in)</span>
+              <span className="flex items-center gap-1">
+                <input
+                  className="input input-bordered input-xs w-16 text-right font-mono"
+                  type="number"
+                  min="0"
+                  max="100"
+                  key={`default-${data.restaurant.serviceChargeRate}`}
+                  defaultValue={Math.round(
+                    data.restaurant.serviceChargeRate * 100
+                  )}
+                  onBlur={(event) => {
+                    const percent = Number(event.target.value) || 0;
+                    if (
+                      percent !==
+                      Math.round(data.restaurant.serviceChargeRate * 100)
+                    ) {
+                      run(
+                        () =>
+                          pos.updateServiceChargeConfig({
+                            defaultRate: percent / 100,
+                            byChannel:
+                              data.restaurant.serviceChargeByChannel ?? {},
+                          }),
+                        'Service charge updated.'
+                      );
+                    }
+                  }}
+                />
+                <span className="text-xs">%</span>
+              </span>
+            </label>
+            {(Object.keys(CHANNEL_LABELS) as OrderChannel[]).map((channel) => {
+              const override =
+                data.restaurant.serviceChargeByChannel?.[channel];
+              return (
+                <label
+                  key={channel}
+                  className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-base-content/60">
+                    {CHANNEL_LABELS[channel]}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <input
+                      className="input input-bordered input-xs w-16 text-right font-mono"
+                      type="number"
+                      min="0"
+                      max="100"
+                      placeholder={
+                        channel === 'dineIn'
+                          ? String(
+                              Math.round(data.restaurant.serviceChargeRate * 100)
+                            )
+                          : '0'
+                      }
+                      key={`${channel}-${override ?? 'none'}`}
+                      defaultValue={
+                        override !== undefined
+                          ? Math.round(override * 100)
+                          : ''
+                      }
+                      aria-label={`${CHANNEL_LABELS[channel]} service charge`}
+                      onBlur={(event) => {
+                        const raw = event.target.value.trim();
+                        const percent = raw === '' ? undefined : Number(raw) || 0;
+                        const current =
+                          override !== undefined
+                            ? Math.round(override * 100)
+                            : undefined;
+                        if (percent !== current) {
+                          run(
+                            () =>
+                              pos.updateServiceChargeConfig({
+                                defaultRate: data.restaurant.serviceChargeRate,
+                                byChannel: {
+                                  ...data.restaurant.serviceChargeByChannel,
+                                  [channel]: percent === undefined
+                                    ? undefined
+                                    : percent / 100,
+                                },
+                              }),
+                            'Service charge updated.'
+                          );
+                        }
+                      }}
+                    />
+                    <span className="text-xs">%</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </Card>
+        <Card>
           <h2 className="text-lg font-black">Workspace data</h2>
           <p className="text-base-content/55 mt-1 text-sm">
             Export a portable JSON workspace, import a backup, or reset the
@@ -3189,6 +3317,11 @@ export default function PosApp() {
                                   .map((modifier) => modifier.name)
                                   .join(' · ')}
                                 {line.note ? ` · ${line.note}` : ''}
+                              </p>
+                            ) : null}
+                            {line.discountAmount ? (
+                              <p className="text-error/80 text-xs">
+                                Line discount −{formatVnd(line.discountAmount)}
                               </p>
                             ) : null}
                           </div>

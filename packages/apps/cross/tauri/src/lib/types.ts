@@ -89,6 +89,7 @@ export interface OrderLine {
   note: string;
   status: LineStatus;
   sentAt?: string;
+  discountAmount?: number;
 }
 
 export interface Payment {
@@ -108,6 +109,7 @@ export interface Order {
   lines: OrderLine[];
   discountAmount: number;
   serviceChargeRate: number;
+  serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
   openedAt: string;
   closedAt?: string;
@@ -188,12 +190,15 @@ export interface OnlineInboxOrder {
   receivedAt: string;
 }
 
+export type ServiceChargeByChannel = Partial<Record<OrderChannel, number>>;
+
 export interface RestaurantProfile {
   name: string;
   address: string;
   phone: string;
   currency: 'VND';
   serviceChargeRate: number;
+  serviceChargeByChannel?: ServiceChargeByChannel;
   defaultVatRate: number;
 }
 

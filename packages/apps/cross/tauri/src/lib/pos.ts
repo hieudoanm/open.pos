@@ -4,6 +4,7 @@ import type {
   LineStatus,
   MenuItem,
   Order,
+  OrderChannel,
   OrderLine,
   OrderTotals,
   Payment,
@@ -30,23 +31,39 @@ export function calculateLineAmount(line: OrderLine): number {
   return Math.max(0, line.quantity * (line.unitPrice + modifiers));
 }
 
+export function lineDiscount(line: OrderLine): number {
+  return Math.min(
+    Math.max(0, line.discountAmount ?? 0),
+    calculateLineAmount(line)
+  );
+}
+
 export function calculateOrderTotals(order: Order): OrderTotals {
   const activeLines = order.lines.filter((line) => line.status !== 'cancelled');
   const subtotal = activeLines.reduce(
     (sum, line) => sum + calculateLineAmount(line),
     0
   );
-  const discount = Math.min(
-    Math.max(0, order.discountAmount),
-    Math.max(0, subtotal)
+  const lineDiscounts = activeLines.reduce(
+    (sum, line) => sum + lineDiscount(line),
+    0
   );
+  const netAfterLine = activeLines.map(
+    (line) => calculateLineAmount(line) - lineDiscount(line)
+  );
+  const netTotal = netAfterLine.reduce((sum, value) => sum + value, 0);
+  const orderDiscount = Math.min(
+    Math.max(0, order.discountAmount),
+    Math.max(0, netTotal)
+  );
+  const discount = lineDiscounts + orderDiscount;
   const serviceCharge = Math.round(
     (subtotal - discount) * order.serviceChargeRate
   );
-  const vat = activeLines.reduce((sum, line) => {
-    const gross = calculateLineAmount(line);
+  const vat = activeLines.reduce((sum, line, index) => {
+    const net = netAfterLine[index];
     const discounted =
-      subtotal === 0 ? gross : gross - (discount * gross) / subtotal;
+      netTotal === 0 ? net : net - (orderDiscount * net) / netTotal;
     return sum + Math.round(discounted * line.vatRate);
   }, 0);
   const total = subtotal - discount + serviceCharge + vat;
@@ -614,4 +631,15 @@ export function parseOnlineOrderPayload(json: string): OnlineOrderPayload {
     note: typeof value.note === 'string' ? value.note : '',
     lines,
   };
+}
+
+export function serviceChargeRateForChannel(
+  restaurant: WorkspaceData['restaurant'],
+  channel: OrderChannel
+): number {
+  const override = restaurant.serviceChargeByChannel?.[channel];
+  if (override !== undefined) {
+    return Math.min(Math.max(0, override), 1);
+  }
+  return channel === 'dineIn' ? restaurant.serviceChargeRate : 0;
 }

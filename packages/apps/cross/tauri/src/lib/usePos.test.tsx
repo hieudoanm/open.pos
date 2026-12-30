@@ -120,10 +120,10 @@ describe('usePos workspace operations', () => {
     );
 
     act(() => {
-      result.current.closeOrder(orderId, {
-        discountAmount: 0,
-        payments: [{ method: 'card', amount: 37_800 }],
-      });
+      result.current.addPayment(orderId, 'card', 37_800);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
     });
 
     const order = result.current.data.orders.find(
@@ -153,12 +153,12 @@ describe('usePos workspace operations', () => {
     act(() => {
       result.current.addLine(orderId, 'menu-flan', 1, []);
     });
-    expect(() =>
-      result.current.closeOrder(orderId, {
-        discountAmount: 0,
-        payments: [{ method: 'cash', amount: 30_000 }],
-      })
-    ).toThrow('before payment');
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 30_000);
+    });
+    expect(() => result.current.closeOrder(orderId, 0)).toThrow(
+      'before payment'
+    );
 
     act(() => result.current.sendOrder(orderId));
     const lineId = result.current.data.orders.find(
@@ -166,20 +166,23 @@ describe('usePos workspace operations', () => {
     )!.lines[0].id;
     act(() => result.current.advanceLine(orderId, lineId));
     act(() => result.current.advanceLine(orderId, lineId));
-    expect(() =>
-      result.current.closeOrder(orderId, {
-        discountAmount: 0,
-        payments: [{ method: 'cash', amount: 30_000 }],
-      })
-    ).toThrow('before payment');
+    expect(() => result.current.closeOrder(orderId, 0)).toThrow(
+      'before payment'
+    );
 
     act(() => result.current.advanceLine(orderId, lineId));
-    expect(() =>
-      result.current.closeOrder(orderId, {
-        discountAmount: 0,
-        payments: [{ method: 'cash', amount: 1 }],
-      })
-    ).toThrow('Payment is short');
+    expect(() => result.current.closeOrder(orderId, 0)).toThrow(
+      'Payment is short'
+    );
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 30_000);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)?.status
+    ).toBe('completed');
   });
 
   it('merges orders and releases the source table', async () => {
@@ -616,5 +619,156 @@ describe('menu availability editing', () => {
     expect(() =>
       result.current.updateMenuItem(item.id, { availableFrom: '25:99' })
     ).toThrow('HH:mm');
+  });
+});
+
+describe('split bill payments', () => {
+  it('records partial payments progressively and closes when covered', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => result.current.sendOrder(orderId));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0].id;
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+    act(() => result.current.advanceLine(orderId, lineId));
+
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 10_000);
+    });
+    let order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.payments.length).toBe(1);
+    expect(() => result.current.closeOrder(orderId, 0)).toThrow(
+      'Payment is short'
+    );
+
+    act(() => {
+      result.current.addPayment(orderId, 'card', 30_000);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.status).toBe('completed');
+    expect(order.payments.length).toBe(2);
+  });
+
+  it('removes recorded payments and validates amounts', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    expect(() => result.current.addPayment(orderId, 'cash', 0)).toThrow(
+      'positive'
+    );
+    expect(() => result.current.addPayment(orderId, 'cash', -5)).toThrow(
+      'positive'
+    );
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 5_000);
+    });
+    const payment = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.payments[0];
+    act(() => {
+      result.current.removePayment(orderId, payment.id);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.payments.length
+    ).toBe(0);
+  });
+});
+
+describe('line discount mutation', () => {
+  it('sets and validates line discounts before payment', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0].id;
+    act(() => {
+      result.current.setLineDiscount(orderId, lineId, 5_000);
+    });
+    expect(
+      result.current.data.orders
+        .find((order) => order.id === orderId)!
+        .lines[0].discountAmount
+    ).toBe(5_000);
+    expect(() =>
+      result.current.setLineDiscount(orderId, lineId, -1)
+    ).toThrow('negative');
+    act(() => {
+      result.current.addPayment(orderId, 'cash', 1_000);
+    });
+    expect(() =>
+      result.current.setLineDiscount(orderId, lineId, 2_000)
+    ).toThrow('after payment');
+  });
+});
+
+describe('service charge configuration', () => {
+  it('updates default and per-channel rates with validation', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.updateServiceChargeConfig({
+        defaultRate: 0.08,
+        byChannel: { foodHub: 0.12 },
+      });
+    });
+    const restaurant = result.current.data.restaurant;
+    expect(restaurant.serviceChargeRate).toBe(0.08);
+    expect(restaurant.serviceChargeByChannel?.foodHub).toBe(0.12);
+    expect(() =>
+      result.current.updateServiceChargeConfig({
+        defaultRate: 1.5,
+        byChannel: {},
+      })
+    ).toThrow('between 0% and 100%');
+    expect(() =>
+      result.current.updateServiceChargeConfig({
+        defaultRate: 0.05,
+        byChannel: { delivery: -0.1 },
+      })
+    ).toThrow('between 0% and 100%');
+  });
+
+  it('applies channel rates to newly created orders', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.updateServiceChargeConfig({
+        defaultRate: 0.05,
+        byChannel: { takeaway: 0.1 },
+      });
+    });
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.serviceChargeRate
+    ).toBe(0.1);
   });
 });

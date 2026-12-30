@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyIngredientUsage,
+  lineDiscount,
+  serviceChargeRateForChannel,
   isItemAvailableAt,
   parseOnlineOrderPayload,
   buildAccountingExport,
@@ -383,5 +385,65 @@ describe('parseOnlineOrderPayload edge branches', () => {
     expect(payload.source).toBe('External');
     expect(payload.customerName).toBe('An');
     expect(payload.note).toBe('ring bell');
+  });
+});
+
+describe('line-level discounts', () => {
+  it('combines line and order discounts and allocates vat on net amounts', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    )!;
+    const baseline = calculateOrderTotals(order);
+    const discounted = {
+      ...order,
+      lines: order.lines.map((line, index) =>
+        index === 0 ? { ...line, discountAmount: 5_000 } : line
+      ),
+    };
+    const totals = calculateOrderTotals(discounted);
+    expect(totals.discount).toBe(baseline.discount + 5_000);
+    expect(totals.total).toBeLessThan(baseline.total);
+    expect(totals.vat).toBeLessThanOrEqual(baseline.vat);
+  });
+
+  it('clamps line discounts to the line amount', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    )!;
+    const line = order.lines[0];
+    const clamped = lineDiscount({
+      ...line,
+      discountAmount: 999_999_999,
+    });
+    expect(clamped).toBe(calculateLineAmount(line));
+    expect(lineDiscount({ ...line, discountAmount: -50 })).toBe(0);
+    expect(lineDiscount({ ...line, discountAmount: undefined })).toBe(0);
+  });
+});
+
+describe('serviceChargeRateForChannel', () => {
+  it('uses dine-in default, zero for other channels and channel overrides', () => {
+    const restaurant = createSeedWorkspace().restaurant;
+    expect(serviceChargeRateForChannel(restaurant, 'dineIn')).toBe(
+      restaurant.serviceChargeRate
+    );
+    expect(serviceChargeRateForChannel(restaurant, 'takeaway')).toBe(0);
+    const configured = {
+      ...restaurant,
+      serviceChargeByChannel: { foodHub: 0.1, dineIn: 0 },
+    };
+    expect(serviceChargeRateForChannel(configured, 'foodHub')).toBe(0.1);
+    expect(serviceChargeRateForChannel(configured, 'dineIn')).toBe(0);
+    expect(serviceChargeRateForChannel(configured, 'delivery')).toBe(0);
+  });
+
+  it('clamps overrides into the 0-100 percent range', () => {
+    const restaurant = {
+      ...createSeedWorkspace().restaurant,
+      serviceChargeByChannel: { delivery: 5 },
+    };
+    expect(serviceChargeRateForChannel(restaurant, 'delivery')).toBe(1);
   });
 });

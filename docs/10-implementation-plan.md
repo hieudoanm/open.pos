@@ -27,9 +27,15 @@
 9. ~~accounting export handoff~~ (done: `open-pos.accounting-export.v1` JSON);
    automated sync remains
 
+10. ~~item-level discounts~~ (done: per-line amounts with VAT-aware
+    allocation)
+11. ~~split-bill partial payments~~ (done: progressive tender recording with
+    quick-split actions)
+12. ~~per-channel service charge configuration~~ (done)
+
 ## Next vertical slices
 
-1. item-level discounts and promotion engines
+1. promotion engines and time-based pricing
 2. ingredient internal transfer and supplier receipt workflows
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory

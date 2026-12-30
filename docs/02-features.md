@@ -12,7 +12,10 @@
 - Reservations: booking capture, cancellation and seat-into-service flow
 - Reports: channel mix, category mix, top items, payment totals and shift
   reconciliation
-- Payments: mixed tenders, change due and printable receipt preview
+- Payments: progressive mixed tenders, split-bill quick actions, partial
+  payment recording, change due and printable receipt preview
+- Discounts: order-level amounts and per-line discounts with VAT-aware
+  allocation
 - Menu administration: item creation with SKU validation, price edits,
   activation toggles, availability windows, categories, modifier groups and
   recipe lines
@@ -23,11 +26,12 @@
   and SKU matching
 - Order history: completed/cancelled order lookup with receipt reprint
 - Accounting: `open-pos.accounting-export.v1` handoff for open.accounting
-- Settings: restaurant profile, JSON export/import and demo reset
+- Settings: restaurant profile, per-channel service charge configuration,
+  JSON export/import and demo reset
 
 ## Near-term candidates
 
-- item-level discounts
+- promotion engines and time-based pricing
 - ingredient internal transfer workflows
 - automated online-order adapters (GrabFood/ShopeeFood/webhook endpoints)
 - hardware abstraction for receipt printers and cash drawers

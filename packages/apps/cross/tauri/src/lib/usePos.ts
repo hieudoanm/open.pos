@@ -12,6 +12,7 @@ import {
   makeId,
   nextLineStatus,
   parseOnlineOrderPayload,
+  serviceChargeRateForChannel,
   stockShortages,
   usageMovements,
   validateMenuItemDraft,
@@ -22,6 +23,7 @@ import { createSeedWorkspace } from './seed';
 import type {
   Category,
   Customer,
+  ServiceChargeByChannel,
   OnlineInboxOrder,
   DiningTable,
   KitchenStation,
@@ -73,7 +75,14 @@ export interface PosState {
   sendOrder: (orderId: string) => void;
   advanceLine: (orderId: string, lineId: string) => void;
   cancelLine: (orderId: string, lineId: string) => void;
-  closeOrder: (orderId: string, input: CloseOrderInput) => void;
+  closeOrder: (orderId: string, discountAmount: number) => void;
+  addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
+  removePayment: (orderId: string, paymentId: string) => void;
+  setLineDiscount: (orderId: string, lineId: string, amount: number) => void;
+  updateServiceChargeConfig: (input: {
+    defaultRate: number;
+    byChannel: ServiceChargeByChannel;
+  }) => void;
   cancelOrder: (orderId: string) => void;
   mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
   transferOrder: (orderId: string, tableId: string) => void;
@@ -304,8 +313,10 @@ export function usePos(): PosState {
         status: 'open',
         lines: [],
         discountAmount: 0,
-        serviceChargeRate:
-          input.channel === 'dineIn' ? data.restaurant.serviceChargeRate : 0,
+        serviceChargeRate: serviceChargeRateForChannel(
+          data.restaurant,
+          input.channel
+        ),
         payments: [],
         openedAt: new Date().toISOString(),
         source: input.source,
@@ -522,11 +533,114 @@ export function usePos(): PosState {
     [data]
   );
 
+  const addPayment = useCallback(
+    (orderId: string, method: PaymentMethod, amount: number) => {
+      requireActiveOrder(data, orderId);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Payment amount must be positive.');
+      }
+      const payment: Payment = {
+        id: makeId('pay'),
+        method,
+        amount: Math.round(amount),
+        tenderedAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, payments: [...candidate.payments, payment] }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const removePayment = useCallback(
+    (orderId: string, paymentId: string) => {
+      requireActiveOrder(data, orderId);
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? {
+                ...candidate,
+                payments: candidate.payments.filter(
+                  (payment) => payment.id !== paymentId
+                ),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const setLineDiscount = useCallback(
+    (orderId: string, lineId: string, amount: number) => {
+      const order = requireActiveOrder(data, orderId);
+      const line = order.lines.find((candidate) => candidate.id === lineId);
+      if (!line) throw new Error('Line not found.');
+      if (line.status === 'cancelled') {
+        throw new Error('Cannot discount a cancelled line.');
+      }
+      if (order.payments.length > 0) {
+        throw new Error('Cannot change discounts after payment.');
+      }
+      if (!Number.isFinite(amount) || amount < 0) {
+        throw new Error('Discount cannot be negative.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? {
+                ...candidate,
+                lines: candidate.lines.map((item) =>
+                  item.id === lineId
+                    ? { ...item, discountAmount: Math.round(amount) }
+                    : item
+                ),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const updateServiceChargeConfig = useCallback(
+    (input: { defaultRate: number; byChannel: ServiceChargeByChannel }) => {
+      const valid = (rate: number) =>
+        Number.isFinite(rate) && rate >= 0 && rate <= 1;
+      if (!valid(input.defaultRate)) {
+        throw new Error('Default service charge must be between 0% and 100%.');
+      }
+      for (const rate of Object.values(input.byChannel)) {
+        if (rate !== undefined && !valid(rate)) {
+          throw new Error(
+            'Channel service charge rates must be between 0% and 100%.'
+          );
+        }
+      }
+      setData((current) => ({
+        ...current,
+        restaurant: {
+          ...current.restaurant,
+          serviceChargeRate: input.defaultRate,
+          serviceChargeByChannel: input.byChannel,
+        },
+      }));
+    },
+    []
+  );
+
   const closeOrder = useCallback(
-    (orderId: string, input: CloseOrderInput) => {
+    (orderId: string, discountAmount: number) => {
       const order = requireActiveOrder(data, orderId);
       const errors = validateOrder(
-        { ...order, discountAmount: input.discountAmount },
+        { ...order, discountAmount },
         data.menuItems
       );
       if (errors.length > 0) throw new Error(errors.join(' '));
@@ -538,19 +652,12 @@ export function usePos(): PosState {
           'Send, prepare, serve or cancel every item before payment.'
         );
       }
-      const payments: Payment[] = input.payments
-        .filter((payment) => payment.amount > 0)
-        .map((payment) => ({
-          id: makeId('pay'),
-          method: payment.method,
-          amount: payment.amount,
-          tenderedAt: new Date().toISOString(),
-        }));
-      if (payments.length === 0) throw new Error('Add at least one payment.');
+      if (order.payments.length === 0) {
+        throw new Error('Add at least one payment.');
+      }
       const candidate: Order = {
         ...order,
-        discountAmount: input.discountAmount,
-        payments,
+        discountAmount,
       };
       const totals = calculateOrderTotals(candidate);
       if (totals.paid < totals.total) {
@@ -1214,7 +1321,10 @@ export function usePos(): PosState {
           station: item.station,
         })),
         discountAmount: 0,
-        serviceChargeRate: 0,
+        serviceChargeRate: serviceChargeRateForChannel(
+          data.restaurant,
+          entry.channel
+        ),
         payments: [],
         openedAt: now,
         source: `${entry.source}: ${entry.customerName || 'Online guest'}`,
@@ -1328,6 +1438,10 @@ export function usePos(): PosState {
     advanceLine,
     cancelLine,
     closeOrder,
+    addPayment,
+    removePayment,
+    setLineDiscount,
+    updateServiceChargeConfig,
     cancelOrder,
     mergeOrders,
     transferOrder,
