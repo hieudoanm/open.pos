@@ -64,6 +64,7 @@ import {
   voidsByReason,
   waitlistQuoteAccuracy,
   supplierPriceComparison,
+  buildMenuSyncPayload,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -2829,6 +2830,30 @@ const activeTicketCount = data.orders.reduce(
                           (category) => category.id === item.categoryId
                         )?.name ?? '—'}
                       </div>
+                      <input
+                        className="input input-bordered input-xs mt-1 w-full"
+                        placeholder="allergens — peanut, shellfish"
+                        aria-label={`${item.name} allergens`}
+                        key={`allergen-${item.id}-${(item.allergens ?? []).join(',')}`}
+                        defaultValue={(item.allergens ?? []).join(', ')}
+                        onBlur={(event) => {
+                          const tags = event.target.value
+                            .split(',')
+                            .map((tag) => tag.trim().toLowerCase())
+                            .filter(Boolean);
+                          if (
+                            tags.join(',') === (item.allergens ?? []).join(',')
+                          )
+                            return;
+                          run(
+                            () =>
+                              pos.updateMenuItem(item.id, {
+                                allergens: tags,
+                              }),
+                            'Allergen tags updated.'
+                          );
+                        }}
+                      />
                     </td>
                     <td>{stationLabel(item.station)}</td>
                     <td>
@@ -3213,6 +3238,33 @@ const activeTicketCount = data.orders.reduce(
                 </div>
               );
             })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Menu sync export</h2>
+            <p className="text-base-content/50 mt-1 text-xs">
+              Aggregator-facing menu payload: categories, items, channel
+              pricing, allergens and modifier groups — upload it to delivery
+              platforms when the menu changes.
+            </p>
+            <button
+              className="btn btn-outline btn-sm mt-3"
+              onClick={() => {
+                const payload = buildMenuSyncPayload(
+                  data,
+                  new Date().toISOString()
+                );
+                const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                  type: 'application/json',
+                });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `open-pos-menu-sync-${new Date().toISOString().slice(0, 10)}.json`;
+                link.click();
+                URL.revokeObjectURL(url);
+              }}>
+              <PiDownloadSimple /> Download menu JSON
+            </button>
           </Card>
           <Card>
             <h2 className="text-lg font-black">Import online order</h2>
@@ -5187,6 +5239,31 @@ const activeTicketCount = data.orders.reduce(
                         {formatVnd(balance)}
                       </span>
                     </div>
+                    <label className="mt-1 flex items-center gap-1 text-xs">
+                      <span className="text-base-content/50">Credit limit</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="10000"
+                        className="input input-bordered input-xs w-24 text-right font-mono"
+                        aria-label={`Credit limit for ${customer.name}`}
+                        key={`credit-${customer.id}-${customer.creditLimit ?? ''}`}
+                        defaultValue={customer.creditLimit ?? ''}
+                        placeholder="none"
+                        onBlur={(event) => {
+                          const raw = event.target.value.trim();
+                          const limit = raw === '' ? 0 : Number(raw);
+                          if ((customer.creditLimit ?? 0) === limit) return;
+                          run(
+                            () =>
+                              pos.updateCustomer(customer.id, {
+                                creditLimit: limit,
+                              }),
+                            'Credit limit updated.'
+                          );
+                        }}
+                      />
+                    </label>
                     <form
                       className="mt-2 flex gap-2"
                       onSubmit={(event) => {
@@ -9719,6 +9796,15 @@ const activeTicketCount = data.orders.reduce(
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-black">{customizingItem.name}</h2>
+                  {(customizingItem.allergens ?? []).length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(customizingItem.allergens ?? []).map((tag) => (
+                        <span key={tag} className="badge badge-warning badge-xs">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                   <p className="text-base-content/50 text-sm">
                     {formatVnd(customizingItem.price)} ·{' '}
                     {stationLabel(customizingItem.station)}

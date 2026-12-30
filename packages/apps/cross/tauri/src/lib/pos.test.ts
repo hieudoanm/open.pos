@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  buildMenuSyncPayload,
   waitlistQuoteAccuracy,
   supplierPriceComparison,
   voidsByReason,
@@ -3094,5 +3095,28 @@ describe('supplierPriceComparison', () => {
     expect(
       supplierPriceComparison(movements, purchaseOrders, ingredients, suppliers)
     ).toHaveLength(0);
+  });
+});
+
+describe('buildMenuSyncPayload', () => {
+  it('exports items grouped by category with availability and modifiers', () => {
+    const payload = buildMenuSyncPayload(workspace, '2025-01-01T00:00:00Z');
+    expect(payload.restaurant).toBeTruthy();
+    expect(payload.categories.length).toBeGreaterThan(0);
+    const allItems = payload.categories.flatMap((category) => category.items);
+    expect(allItems.length).toBe(workspace.menuItems.length);
+    const withModifiers = allItems.find(
+      (item) => item.modifiers && item.modifiers.length > 0
+    );
+    expect(withModifiers).toBeDefined();
+    expect(withModifiers!.modifiers![0].options.length).toBeGreaterThan(0);
+    const soldOut = workspace.menuItems.find((item) => item.soldOut);
+    if (soldOut) {
+      const exported = allItems.find((item) => item.sku === soldOut.sku)!;
+      expect(exported.available).toBe(false);
+    }
+    for (const item of allItems) {
+      expect(Number.isInteger(item.price)).toBe(true);
+    }
   });
 });

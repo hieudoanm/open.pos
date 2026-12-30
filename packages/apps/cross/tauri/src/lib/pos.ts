@@ -2946,3 +2946,89 @@ export function supplierPriceComparison(
   rows.sort((a, b) => b.spreadPercent - a.spreadPercent);
   return rows;
 }
+
+/** Aggregator-friendly menu sync payload: items grouped by category with channel pricing. */
+export function buildMenuSyncPayload(
+  data: {
+    restaurant: { name: string };
+    categories: { id: string; name: string; sortOrder: number }[];
+    menuItems: MenuItem[];
+    modifierGroups: {
+      id: string;
+      name: string;
+      minSelections: number;
+      maxSelections: number;
+      options: { id: string; name: string; priceDelta: number }[];
+    }[];
+  },
+  generatedAt: string
+): {
+  restaurant: string;
+  generatedAt: string;
+  categories: {
+    id: string;
+    name: string;
+    items: {
+      sku: string;
+      name: string;
+      price: number;
+      vatRate: number;
+      available: boolean;
+      channelPrices?: Partial<Record<OrderChannel, number>>;
+      allergens?: string[];
+      modifiers?: {
+        name: string;
+        required: boolean;
+        minSelections: number;
+        maxSelections: number;
+        options: { name: string; priceDelta: number }[];
+      }[];
+    }[];
+  }[];
+} {
+  const categories = [...data.categories].sort(
+    (a, b) => a.sortOrder - b.sortOrder
+  );
+  return {
+    restaurant: data.restaurant.name,
+    generatedAt,
+    categories: categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      items: data.menuItems
+        .filter((item) => item.categoryId === category.id)
+        .map((item) => ({
+          sku: item.sku,
+          name: item.name,
+          price: item.price,
+          vatRate: item.vatRate,
+          available: item.active && !item.soldOut,
+          ...(item.channelPrices && Object.keys(item.channelPrices).length > 0
+            ? { channelPrices: item.channelPrices }
+            : {}),
+          ...(item.allergens && item.allergens.length > 0
+            ? { allergens: item.allergens }
+            : {}),
+          ...(item.modifierGroupIds.length > 0
+            ? {
+                modifiers: item.modifierGroupIds
+                  .map((groupId) =>
+                    data.modifierGroups.find((group) => group.id === groupId)
+                  )
+                  .filter((group) => group !== undefined)
+                  .map((group) => ({
+                    name: group.name,
+                    required: group.minSelections > 0,
+                    minSelections: group.minSelections,
+                    maxSelections: group.maxSelections,
+                    options: group.options.map((option) => ({
+                      name: option.name,
+                      priceDelta: option.priceDelta,
+                    })),
+                  })),
+              }
+            : {}),
+        })),
+    })),
+  };
+}

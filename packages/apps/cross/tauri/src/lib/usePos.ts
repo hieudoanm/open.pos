@@ -113,6 +113,10 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  updateCustomer: (
+    customerId: string,
+    patch: Partial<Pick<Customer, 'name' | 'phone' | 'note' | 'creditLimit'>>
+  ) => void;
   cloneMenuItem: (itemId: string) => string;
   upsertProductionRecipe: (
     input: Omit<ProductionRecipe, 'id'> & { id?: string }
@@ -254,6 +258,7 @@ export interface PosState {
         | 'targetPrepMinutes'
         | 'channelPrices'
         | 'availableDays'
+        | 'allergens'
       >
     >
   ) => void;
@@ -823,6 +828,18 @@ export function usePos(): PosState {
         if (!customer) {
           throw new Error('The check customer is no longer in the directory.');
         }
+        if (customer.creditLimit !== undefined && customer.creditLimit > 0) {
+          const outstanding = customerTabBalance(
+            data.orders,
+            data.tabSettlements ?? [],
+            customer.id
+          );
+          if (outstanding + amount > customer.creditLimit) {
+            throw new Error(
+              `Credit limit exceeded: ${customer.name} owes ${outstanding} of a ${customer.creditLimit} limit.`
+            );
+          }
+        }
       }
       const payment: Payment = {
         id: makeId('pay'),
@@ -840,6 +857,51 @@ export function usePos(): PosState {
       }));
     },
     [data]
+  );
+
+  const updateCustomer = useCallback(
+    (
+      customerId: string,
+      patch: Partial<Pick<Customer, 'name' | 'phone' | 'note' | 'creditLimit'>>
+    ) => {
+      if (!data.customers.some((candidate) => candidate.id === customerId)) {
+        throw new Error('Customer not found.');
+      }
+      if (patch.name !== undefined && !patch.name.trim()) {
+        throw new Error('Customer name is required.');
+      }
+      if (
+        patch.creditLimit !== undefined &&
+        patch.creditLimit !== null &&
+        (!Number.isInteger(patch.creditLimit) || patch.creditLimit < 0)
+      ) {
+        throw new Error('Credit limits must be non-negative integer đồng.');
+      }
+      setData((current) => ({
+        ...current,
+        customers: current.customers.map((candidate) =>
+          candidate.id === customerId
+            ? {
+                ...candidate,
+                ...(patch.name !== undefined
+                  ? { name: patch.name.trim() }
+                  : {}),
+                ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+                ...(patch.note !== undefined ? { note: patch.note } : {}),
+                ...(patch.creditLimit !== undefined
+                  ? {
+                      creditLimit:
+                        patch.creditLimit && patch.creditLimit > 0
+                          ? patch.creditLimit
+                          : undefined,
+                    }
+                  : {}),
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data.customers]
   );
 
   const cloneMenuItem = useCallback(
@@ -2409,6 +2471,7 @@ export function usePos(): PosState {
           | 'targetPrepMinutes'
           | 'channelPrices'
           | 'availableDays'
+          | 'allergens'
         >
       >
     ) => {
@@ -2454,6 +2517,18 @@ export function usePos(): PosState {
       }
       if (patch.name !== undefined && !patch.name.trim()) {
         throw new Error('Item name is required.');
+      }
+      if (patch.allergens !== undefined) {
+        if (patch.allergens.length > 8) {
+          throw new Error('Items can carry at most 8 allergen tags.');
+        }
+        for (const tag of patch.allergens) {
+          if (!/^[a-z][a-z0-9-]{0,23}$/.test(tag)) {
+            throw new Error(
+              'Allergen tags must be short lowercase labels (e.g. peanut, shellfish).'
+            );
+          }
+        }
       }
       setData((current) => {
         const before = current.menuItems.find((item) => item.id === itemId);
@@ -3565,6 +3640,7 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    updateCustomer,
     cloneMenuItem,
     upsertProductionRecipe,
     removeProductionRecipe,

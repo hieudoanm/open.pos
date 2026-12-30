@@ -70,6 +70,7 @@ export interface MenuItem {
   availableTo?: string;
   /** Weekdays (0 = Sunday … 6 = Saturday) the item is sold; empty means every day. */
   availableDays?: number[];
+  allergens?: string[];
 }
 
 export interface Ingredient {
@@ -181,6 +182,7 @@ export interface Customer {
   totalSpend: number;
   favoriteItemIds: string[];
   note: string;
+  creditLimit?: number;
 }
 
 export interface Shift {

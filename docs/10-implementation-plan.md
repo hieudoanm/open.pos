@@ -152,3 +152,6 @@
 115. ~~waitlist quote accuracy~~ (done: quoted-vs-actual wait statistics — overrun average and within-quote percentage)
 116. ~~supplier price comparison~~ (done: latest purchase price per supplier for multi-supplier ingredients with spread badges)
 117. ~~menu item cloning~~ (done: one-click duplication with copy naming and unique-sku validation)
+118. ~~customer credit limits~~ (done: per-customer credit caps enforced when charging to house accounts, inline editing on customer cards)
+119. ~~allergen tags~~ (done: validated lowercase allergen labels per item, editable in the menu table, badged in the item customizer)
+120. ~~aggregator menu sync export~~ (done: downloadable JSON payload with categories, channel pricing, allergens and modifier groups)

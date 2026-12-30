@@ -3522,3 +3522,70 @@ describe('menu item cloning', () => {
     ).toThrow(/not found/);
   });
 });
+
+describe('credit limits', () => {
+  it('rejects on-account charges that exceed the customer credit limit', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.updateCustomer('customer-mai', { creditLimit: 100000 });
+    });
+    act(() => {
+      result.current.createOrder({
+        channel: 'takeaway',
+        customerId: 'customer-mai',
+      });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.addPayment(orderId, 'onAccount', 60000);
+    });
+    expect(() =>
+      act(() => {
+        result.current.addPayment(orderId, 'onAccount', 50000);
+      })
+    ).toThrow(/Credit limit exceeded/);
+    act(() => {
+      result.current.addPayment(orderId, 'onAccount', 40000);
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.payments).toHaveLength(2);
+  });
+
+  it('validates credit limit values', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() =>
+      act(() => {
+        result.current.updateCustomer('customer-mai', { creditLimit: -1 });
+      })
+    ).toThrow(/non-negative integer/);
+  });
+});
+
+describe('allergen tags', () => {
+  it('persists valid tags and rejects malformed ones', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.updateMenuItem('menu-flan', {
+        allergens: ['egg', 'dairy'],
+      });
+    });
+    const item = result.current.data.menuItems.find(
+      (entry) => entry.id === 'menu-flan'
+    )!;
+    expect(item.allergens).toEqual(['egg', 'dairy']);
+    expect(() =>
+      act(() => {
+        result.current.updateMenuItem('menu-flan', { allergens: ['BAD TAG!'] });
+      })
+    ).toThrow(/lowercase labels/);
+    expect(() =>
+      act(() => {
+        result.current.updateMenuItem('menu-flan', {
+          allergens: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'],
+        });
+      })
+    ).toThrow(/at most 8/);
+  });
+});
