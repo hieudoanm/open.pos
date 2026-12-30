@@ -85,10 +85,12 @@
 55. ~~expiry tracking~~ (done: batch expiry at receiving, FEFO badges)
 56. ~~prep-time targets~~ (done: per-item targets drive kitchen aging)
 57. ~~channel price overrides~~ (done: takeaway/delivery prices per item)
+58. ~~second-cheapest-free promos~~ (done: group discounts on the second-cheapest unit)
+59. ~~prep performance analytics~~ (done: actual vs target minutes per station)
+60. ~~stocktake sheets~~ (done: batch count with single-reference variances)
 
 ## Next vertical slices
 
-1. advanced promotion rules (second-cheapest-free)
 2. multi-terminal sync and hardware integration
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory

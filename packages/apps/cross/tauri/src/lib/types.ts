@@ -266,7 +266,14 @@ export interface WorkspaceData {
 export interface Promotion {
   id: string;
   name: string;
-  kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
+  kind:
+    | 'percent'
+    | 'amount'
+    | 'bxgy'
+    | 'bundle'
+    | 'categoryPercent'
+    | 'cheapestFree'
+    | 'secondCheapestFree';
   value: number;
   channel?: OrderChannel;
   active: boolean;

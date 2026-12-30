@@ -131,7 +131,14 @@ export interface PosState {
   toggleStaff: (staffId: string) => void;
   createPromotion: (input: {
     name: string;
-    kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
+    kind:
+      | 'percent'
+      | 'amount'
+      | 'bxgy'
+      | 'bundle'
+      | 'categoryPercent'
+      | 'cheapestFree'
+      | 'secondCheapestFree';
     value: number;
     channel?: OrderChannel;
     availableFrom?: string;
@@ -253,6 +260,10 @@ export interface PosState {
     countedQuantity: number,
     note: string
   ) => void;
+  recordStocktake: (
+    entries: Array<{ ingredientId: string; counted: number }>,
+    note: string
+  ) => number;
   importOnlineOrder: (json: string) => string;
   acceptOnlineOrder: (inboxId: string) => string;
   rejectOnlineOrder: (inboxId: string) => void;
@@ -1018,7 +1029,14 @@ export function usePos(): PosState {
   const createPromotion = useCallback(
     (input: {
       name: string;
-      kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
+      kind:
+      | 'percent'
+      | 'amount'
+      | 'bxgy'
+      | 'bundle'
+      | 'categoryPercent'
+      | 'cheapestFree'
+      | 'secondCheapestFree';
       value: number;
       channel?: OrderChannel;
       availableFrom?: string;
@@ -1078,7 +1096,10 @@ export function usePos(): PosState {
         ) {
           throw new Error('Category percent must be between 1 and 100.');
         }
-      } else if (input.kind === 'cheapestFree') {
+      } else if (
+        input.kind === 'cheapestFree' ||
+        input.kind === 'secondCheapestFree'
+      ) {
         if (!input.buyQuantity || input.buyQuantity <= 0) {
           throw new Error('Buy quantity must be positive.');
         }
@@ -1120,11 +1141,15 @@ export function usePos(): PosState {
             ? (input.bundleSkus ?? []).map((sku) => sku.toUpperCase())
             : undefined,
         targetCategoryId:
-          input.kind === 'categoryPercent' || input.kind === 'cheapestFree'
+          input.kind === 'categoryPercent' ||
+          input.kind === 'cheapestFree' ||
+          input.kind === 'secondCheapestFree'
             ? input.targetCategoryId || undefined
             : undefined,
         buyQuantity:
-          input.kind === 'bxgy' || input.kind === 'cheapestFree'
+          input.kind === 'bxgy' ||
+          input.kind === 'cheapestFree' ||
+          input.kind === 'secondCheapestFree'
             ? input.buyQuantity
             : undefined,
       };
@@ -2213,6 +2238,71 @@ export function usePos(): PosState {
     [data.ingredients]
   );
 
+  const recordStocktake = useCallback(
+    (
+      entries: Array<{ ingredientId: string; counted: number }>,
+      note: string
+    ) => {
+      const reference = `STK-${Date.now().toString(36).toUpperCase()}`;
+      const variances: Array<{
+        ingredientId: string;
+        counted: number;
+        delta: number;
+        unit: string;
+      }> = [];
+      for (const entry of entries) {
+        const ingredient = data.ingredients.find(
+          (item) => item.id === entry.ingredientId
+        );
+        if (!ingredient) {
+          throw new Error(`Ingredient not found: ${entry.ingredientId}.`);
+        }
+        if (!Number.isFinite(entry.counted) || entry.counted < 0) {
+          throw new Error(
+            `Counted quantity for ${ingredient.name} cannot be negative.`
+          );
+        }
+        const delta = entry.counted - ingredient.onHand;
+        if (delta !== 0) {
+          variances.push({
+            ingredientId: entry.ingredientId,
+            counted: entry.counted,
+            delta,
+            unit: ingredient.unit,
+          });
+        }
+      }
+      if (variances.length === 0) {
+        throw new Error('No variances — every count matches system stock.');
+      }
+      const countedMap = new Map(
+        variances.map((variance) => [variance.ingredientId, variance.counted])
+      );
+      const movements: StockMovement[] = variances.map((variance) => ({
+        id: makeId('move'),
+        ingredientId: variance.ingredientId,
+        type: 'adjustment',
+        quantity: Math.abs(variance.delta),
+        reference,
+        note: `Stocktake${note ? ` · ${note}` : ''} · ${
+          variance.delta > 0 ? '+' : ''
+        }${variance.delta} ${variance.unit}`,
+        createdAt: new Date().toISOString(),
+      }));
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((item) =>
+          countedMap.has(item.id)
+            ? { ...item, onHand: countedMap.get(item.id)! }
+            : item
+        ),
+        stockMovements: [...movements, ...current.stockMovements],
+      }));
+      return variances.length;
+    },
+    [data.ingredients]
+  );
+
   const createModifierGroup = useCallback(
     (input: {
       name: string;
@@ -2635,6 +2725,7 @@ export function usePos(): PosState {
     createTable,
     recordWaste,
     countStock,
+    recordStocktake,
     createModifierGroup,
     addModifierOption,
     bumpReadyLines,

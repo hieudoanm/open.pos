@@ -36,6 +36,7 @@ import {
 import {
   buildLossReport,
   expiryState,
+  prepTargetPerformance,
   staffPerformance,
   tableTurnReport,
   itemsReportCsv,
@@ -86,6 +87,7 @@ import type {
   Order,
   OrderChannel,
   PaymentMethod,
+  Promotion,
   PurchaseOrder,
   TableStatus,
   WorkspaceData,
@@ -411,7 +413,7 @@ export default function PosApp() {
     useState<PaymentMethod>('cash');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
-  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree'>('percent');
+  const [promoKind, setPromoKind] = useState<Promotion['kind']>('percent');
   const [promoCategoryId, setPromoCategoryId] = useState('');
   const [promoBundleSkus, setPromoBundleSkus] = useState<string[]>([]);
   const [promoValue, setPromoValue] = useState('');
@@ -452,6 +454,11 @@ export default function PosApp() {
   const [inventoryQuantity, setInventoryQuantity] = useState('');
   const [inventoryUnitCost, setInventoryUnitCost] = useState('');
   const [inventoryNote, setInventoryNote] = useState('');
+  const [stocktakeOpen, setStocktakeOpen] = useState(false);
+  const [stocktakeCounts, setStocktakeCounts] = useState<
+    Record<string, string>
+  >({});
+  const [stocktakeNote, setStocktakeNote] = useState('');
   const [inventoryExpiry, setInventoryExpiry] = useState('');
   const [wasteIngredientId, setWasteIngredientId] = useState(
     data.ingredients[0]?.id ?? ''
@@ -2168,7 +2175,9 @@ const activeTicketCount = data.orders.reduce(
                     getQuantity: Number(promoGetQty) || 0,
                     bundleSkus: promoKind === 'bundle' ? promoBundleSkus : undefined,
                     targetCategoryId:
-                      promoKind === 'categoryPercent' || promoKind === 'cheapestFree'
+                      promoKind === 'categoryPercent' ||
+                      promoKind === 'cheapestFree' ||
+                      promoKind === 'secondCheapestFree'
                         ? promoCategoryId || undefined
                         : undefined,
                   });
@@ -2193,7 +2202,7 @@ const activeTicketCount = data.orders.reduce(
                   value={promoKind}
                   aria-label="Promotion kind"
                   onChange={(event) =>
-                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree')
+                    setPromoKind(event.target.value as Promotion['kind'])
                   }>
                   <option value="percent">Percent (%)</option>
                   <option value="amount">Amount (₫)</option>
@@ -2201,6 +2210,9 @@ const activeTicketCount = data.orders.reduce(
                   <option value="bundle">Bundle / combo price</option>
                   <option value="categoryPercent">Category % off</option>
                   <option value="cheapestFree">Cheapest free per group</option>
+                  <option value="secondCheapestFree">
+                    Second-cheapest free per group
+                  </option>
                 </select>
                 <input
                   className="input input-bordered input-sm"
@@ -2209,7 +2221,11 @@ const activeTicketCount = data.orders.reduce(
                   placeholder={promoKind === 'percent' || promoKind === 'categoryPercent' ? '15' : promoKind === 'bundle' ? 'bundle price' : '20000'}
                   value={promoValue}
                   aria-label="Promotion value"
-                  disabled={promoKind === 'bxgy' || promoKind === 'cheapestFree'}
+                  disabled={
+                    promoKind === 'bxgy' ||
+                    promoKind === 'cheapestFree' ||
+                    promoKind === 'secondCheapestFree'
+                  }
                   onChange={(event) => setPromoValue(event.target.value)}
                 />
               </div>
@@ -2287,16 +2303,18 @@ const activeTicketCount = data.orders.reduce(
                     ))}
                 </div>
               ) : null}
-              {promoKind === 'categoryPercent' || promoKind === 'cheapestFree' ? (
+              {promoKind === 'categoryPercent' ||
+              promoKind === 'cheapestFree' ||
+              promoKind === 'secondCheapestFree' ? (
                 <select
                   className="select select-bordered select-sm w-full"
                   value={promoCategoryId}
                   aria-label="Promotion target category"
                   onChange={(event) => setPromoCategoryId(event.target.value)}>
                   <option value="">
-                    {promoKind === 'cheapestFree'
-                      ? 'All categories…'
-                      : 'Target category…'}
+                    {promoKind === 'categoryPercent'
+                      ? 'Target category…'
+                      : 'All categories…'}
                   </option>
                   {data.categories.map((category) => (
                     <option key={category.id} value={category.id}>
@@ -2305,10 +2323,13 @@ const activeTicketCount = data.orders.reduce(
                   ))}
                 </select>
               ) : null}
-              {promoKind === 'cheapestFree' ? (
+              {promoKind === 'cheapestFree' ||
+              promoKind === 'secondCheapestFree' ? (
                 <label className="form-control">
                   <span className="label-text mb-1 text-xs font-bold">
-                    Buy quantity — cheapest of each group free
+                    {promoKind === 'cheapestFree'
+                      ? 'Buy quantity — cheapest of each group free'
+                      : 'Buy quantity — second-cheapest of each group free'}
                   </span>
                   <input
                     className="input input-bordered input-sm"
@@ -3836,6 +3857,130 @@ const activeTicketCount = data.orders.reduce(
             </form>
           </Card>
           <Card>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-black">Stocktake sheet</h2>
+                <p className="text-base-content/55 mt-1 text-xs">
+                  Count the whole inventory in one pass — all variances commit
+                  together under one reference.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setStocktakeOpen((open) => !open);
+                  setStocktakeCounts({});
+                }}>
+                {stocktakeOpen ? 'Close sheet' : 'Open sheet'}
+              </button>
+            </div>
+            {stocktakeOpen ? (
+              <form
+                className="mt-4 space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  run(() => {
+                    const entries = data.ingredients
+                      .filter(
+                        (ingredient) =>
+                          (stocktakeCounts[ingredient.id] ?? '') !== ''
+                      )
+                      .map((ingredient) => ({
+                        ingredientId: ingredient.id,
+                        counted: Number(stocktakeCounts[ingredient.id]),
+                      }));
+                    if (entries.length === 0) {
+                      throw new Error('Enter at least one counted quantity.');
+                    }
+                    const adjusted = pos.recordStocktake(
+                      entries,
+                      stocktakeNote
+                    );
+                    setStocktakeCounts({});
+                    setStocktakeNote('');
+                    setStocktakeOpen(false);
+                    return adjusted;
+                  }, 'Stocktake committed.');
+                }}>
+                <div className="max-h-80 overflow-y-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Ingredient</th>
+                        <th className="text-right">System</th>
+                        <th className="text-right">Counted</th>
+                        <th className="text-right">Variance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.ingredients.map((ingredient) => {
+                        const raw = stocktakeCounts[ingredient.id] ?? '';
+                        const counted = raw === '' ? null : Number(raw);
+                        const variance =
+                          counted === null ? null : counted - ingredient.onHand;
+                        return (
+                          <tr key={ingredient.id}>
+                            <td>
+                              {ingredient.name}
+                              <span className="text-base-content/40 ml-1 font-mono text-xs">
+                                {ingredient.unit}
+                              </span>
+                            </td>
+                            <td className="text-right font-mono">
+                              {ingredient.onHand.toLocaleString('vi-VN')}
+                            </td>
+                            <td className="text-right">
+                              <input
+                                className="input input-bordered input-xs w-20 text-right font-mono"
+                                type="number"
+                                min="0"
+                                aria-label={`${ingredient.name} counted`}
+                                value={raw}
+                                onChange={(event) =>
+                                  setStocktakeCounts((current) => ({
+                                    ...current,
+                                    [ingredient.id]: event.target.value,
+                                  }))
+                                }
+                              />
+                            </td>
+                            <td className="text-right font-mono">
+                              {variance === null || variance === 0 ? (
+                                <span className="text-base-content/40">—</span>
+                              ) : (
+                                <span
+                                  className={cx(
+                                    'badge badge-sm',
+                                    variance > 0
+                                      ? 'badge-success'
+                                      : 'badge-error'
+                                  )}>
+                                  {variance > 0 ? '+' : ''}
+                                  {variance.toLocaleString('vi-VN')}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <input
+                  className="input input-bordered input-sm w-full"
+                  placeholder="Stocktake note (optional)"
+                  aria-label="Stocktake note"
+                  value={stocktakeNote}
+                  onChange={(event) => setStocktakeNote(event.target.value)}
+                />
+                <button className="btn btn-primary btn-sm w-full" type="submit">
+                  Commit stocktake
+                </button>
+              </form>
+            ) : null}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Recent movements</h2>
             <div className="mt-3 max-h-72 space-y-3 overflow-y-auto">
               {data.stockMovements.slice(0, 12).map((movement) => {
@@ -4962,6 +5107,72 @@ const activeTicketCount = data.orders.reduce(
                           <td className="text-right font-mono">{row.items}</td>
                           <td className="text-right font-mono font-bold">
                             {formatVnd(row.netSales)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Prep targets vs actual</h2>
+            {(() => {
+              const rows = prepTargetPerformance(data);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed kitchen lines with timestamps yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Station</th>
+                        <th className="text-right">Lines</th>
+                        <th className="text-right">Avg actual</th>
+                        <th className="text-right">Avg target</th>
+                        <th className="text-right">Within target</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.station}>
+                          <td>{stationLabel(row.station)}</td>
+                          <td className="text-right font-mono">{row.lines}</td>
+                          <td className="text-right font-mono">
+                            {row.avgActualMinutes.toFixed(1)} min
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.avgTargetMinutes === null
+                              ? '—'
+                              : `${row.avgTargetMinutes.toFixed(1)} min`}
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.withinTarget + row.overTarget === 0 ? (
+                              '—'
+                            ) : (
+                              <span
+                                className={cx(
+                                  'badge badge-sm',
+                                  row.overTarget === 0
+                                    ? 'badge-success'
+                                    : row.overTarget > row.withinTarget
+                                      ? 'badge-error'
+                                      : 'badge-warning'
+                                )}>
+                                {Math.round(
+                                  (row.withinTarget /
+                                    (row.withinTarget + row.overTarget)) *
+                                    100
+                                )}
+                                %
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}

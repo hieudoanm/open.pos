@@ -2311,3 +2311,110 @@ describe('channel price overrides', () => {
     ).toBe(12);
   });
 });
+
+describe('recordStocktake', () => {
+  it('commits batch variances under one reference', async () => {
+    const { result } = await setup();
+    const [first, second] = result.current.data.ingredients;
+    let adjusted = 0;
+    act(() => {
+      adjusted = result.current.recordStocktake(
+        [
+          { ingredientId: first.id, counted: first.onHand - 100 },
+          { ingredientId: second.id, counted: second.onHand + 50 },
+        ],
+        'Monthly count'
+      );
+    });
+    expect(adjusted).toBe(2);
+    const after = result.current.data;
+    expect(
+      after.ingredients.find((item) => item.id === first.id)?.onHand
+    ).toBe(first.onHand - 100);
+    expect(
+      after.ingredients.find((item) => item.id === second.id)?.onHand
+    ).toBe(second.onHand + 50);
+    const movements = after.stockMovements.filter(
+      (movement) =>
+        movement.type === 'adjustment' && movement.reference.startsWith('STK-')
+    );
+    expect(movements.length).toBeGreaterThanOrEqual(2);
+    const references = new Set(movements.map((movement) => movement.reference));
+    expect(references.size).toBe(1);
+    expect(movements[0].note).toContain('Stocktake');
+  });
+
+  it('rejects when nothing varies', async () => {
+    const { result } = await setup();
+    const first = result.current.data.ingredients[0];
+    expect(() =>
+      act(() => {
+        result.current.recordStocktake(
+          [{ ingredientId: first.id, counted: first.onHand }],
+          ''
+        );
+      })
+    ).toThrow(/No variances/);
+  });
+
+  it('rejects negative counts', async () => {
+    const { result } = await setup();
+    const first = result.current.data.ingredients[0];
+    expect(() =>
+      act(() => {
+        result.current.recordStocktake(
+          [{ ingredientId: first.id, counted: -5 }],
+          ''
+        );
+      })
+    ).toThrow(/cannot be negative/);
+  });
+
+  it('rejects unknown ingredients', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.recordStocktake(
+          [{ ingredientId: 'nope', counted: 1 }],
+          ''
+        );
+      })
+    ).toThrow(/not found/);
+  });
+});
+
+describe('secondCheapestFree promotions', () => {
+  it('creates and applies end-to-end in the register flow', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.createPromotion({
+        name: 'Second cheapest free coffee',
+        kind: 'secondCheapestFree',
+        value: 0,
+        buyQuantity: 2,
+        getQuantity: 0,
+      });
+    });
+    const promotion = (result.current.data.promotions ?? []).find(
+      (entry) => entry.name === 'Second cheapest free coffee'
+    );
+    expect(promotion).toBeDefined();
+    expect(promotion?.kind).toBe('secondCheapestFree');
+    expect(promotion?.buyQuantity).toBe(2);
+  });
+
+  it('rejects non-positive buy quantities', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.createPromotion({
+          name: 'Broken',
+          kind: 'secondCheapestFree',
+          value: 0,
+          buyQuantity: 0,
+          getQuantity: 0,
+        });
+      })
+    ).toThrow(/Buy quantity/);
+  });
+});

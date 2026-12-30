@@ -4,6 +4,7 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  prepTargetPerformance,
   priceForChannel,
   expiryState,
   staffPerformance,
@@ -1446,5 +1447,143 @@ describe('expiryState', () => {
     expect(expiryState(undefined, now)).toBeNull();
     expect(expiryState('', now)).toBeNull();
     expect(expiryState('not-a-date', now)).toBeNull();
+  });
+});
+
+describe('secondCheapestFree promotions', () => {
+  const openOrder = () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) =>
+        candidate.status !== 'completed' && candidate.status !== 'cancelled'
+    )!;
+    return { data, order };
+  };
+
+  const promo = {
+    id: 'scf',
+    name: 'Second cheapest free',
+    kind: 'secondCheapestFree' as const,
+    value: 0,
+    active: true,
+    buyQuantity: 2,
+  };
+
+  it('discounts the second-cheapest unit per complete group', () => {
+    const { order } = openOrder();
+    order.lines = [
+      { ...order.lines[0], id: 'l1', quantity: 1, unitPrice: 10_000, discountAmount: 0, status: 'queued' },
+      { ...order.lines[0], id: 'l2', quantity: 1, unitPrice: 20_000, discountAmount: 0, status: 'queued' },
+      { ...order.lines[0], id: 'l3', quantity: 1, unitPrice: 30_000, discountAmount: 0, status: 'queued' },
+    ];
+    // prices sorted [10k, 20k, 30k]; one free unit → second cheapest = 20k
+    const totals = calculateOrderTotals(order, [promo]);
+    expect(totals.promotionDiscount).toBe(20_000);
+  });
+
+  it('scales with multiple groups across line quantities', () => {
+    const { order } = openOrder();
+    order.lines = [
+      { ...order.lines[0], id: 'l1', quantity: 2, unitPrice: 10_000, discountAmount: 0, status: 'queued' },
+      { ...order.lines[0], id: 'l2', quantity: 2, unitPrice: 20_000, discountAmount: 0, status: 'queued' },
+      { ...order.lines[0], id: 'l3', quantity: 2, unitPrice: 30_000, discountAmount: 0, status: 'queued' },
+    ];
+    // prices [10,10,20,20,30,30]k; 2 free units → indices 2..3 → 20k + 20k
+    const totals = calculateOrderTotals(order, [promo]);
+    expect(totals.promotionDiscount).toBe(40_000);
+  });
+
+  it('respects category scoping', () => {
+    const { order } = openOrder();
+    order.lines = [
+      {
+        ...order.lines[0],
+        id: 'l1',
+        quantity: 3,
+        unitPrice: 10_000,
+        discountAmount: 0,
+        status: 'queued',
+        categoryId: 'cat-a',
+      },
+    ];
+    const scoped = { ...promo, targetCategoryId: 'cat-other' };
+    expect(calculateOrderTotals(order, [scoped]).promotionDiscount).toBe(0);
+    const matching = { ...promo, targetCategoryId: 'cat-a' };
+    expect(
+      calculateOrderTotals(order, [matching]).promotionDiscount
+    ).toBeGreaterThan(0);
+  });
+
+  it('produces nothing without a complete group', () => {
+    const { order } = openOrder();
+    order.lines = [
+      { ...order.lines[0], id: 'l1', quantity: 2, unitPrice: 10_000, discountAmount: 0, status: 'queued' },
+    ];
+    expect(calculateOrderTotals(order, [promo]).promotionDiscount).toBe(0);
+  });
+});
+
+describe('prepTargetPerformance', () => {
+  it('compares actual minutes against per-item targets', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders[0];
+    order.lines = order.lines.map((line, index) =>
+      index === 0
+        ? {
+            ...line,
+            status: 'served' as const,
+            sentAt: '2026-01-01T12:00:00',
+            readyAt: '2026-01-01T12:06:00',
+          }
+        : line
+    );
+    data.orders = [order];
+    const item = data.menuItems.find(
+      (candidate) => candidate.id === order.lines[0].menuItemId
+    )!;
+    item.targetPrepMinutes = 5;
+    const rows = prepTargetPerformance(data);
+    const row = rows.find((entry) => entry.station === order.lines[0].station)!;
+    expect(row.lines).toBe(1);
+    expect(row.avgActualMinutes).toBeCloseTo(6);
+    expect(row.avgTargetMinutes).toBeCloseTo(5);
+    expect(row.overTarget).toBe(1);
+    expect(row.withinTarget).toBe(0);
+  });
+
+  it('ignores lines without both timestamps', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders[0];
+    order.lines = order.lines.map((line) => ({
+      ...line,
+      sentAt: undefined,
+      readyAt: undefined,
+    }));
+    data.orders = [order];
+    expect(prepTargetPerformance(data)).toHaveLength(0);
+  });
+
+  it('counts within-target lines correctly', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders[0];
+    order.lines = order.lines.map((line, index) =>
+      index === 0
+        ? {
+            ...line,
+            status: 'served' as const,
+            sentAt: '2026-01-01T12:00:00',
+            readyAt: '2026-01-01T12:04:00',
+          }
+        : line
+    );
+    data.orders = [order];
+    const item = data.menuItems.find(
+      (candidate) => candidate.id === order.lines[0].menuItemId
+    )!;
+    item.targetPrepMinutes = 5;
+    const rows = prepTargetPerformance(data);
+    const row = rows.find((entry) => entry.station === order.lines[0].station)!;
+    expect(row.withinTarget).toBe(1);
+    expect(row.overTarget).toBe(0);
   });
 });

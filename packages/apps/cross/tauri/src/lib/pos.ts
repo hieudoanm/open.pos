@@ -135,6 +135,28 @@ export function calculateOrderTotals(
                 ...eligible.map((line) => line.unitPrice)
               );
               raw = freeUnits * cheapest;
+            } else if (promotion.kind === 'secondCheapestFree') {
+              const buy = promotion.buyQuantity ?? 0;
+              if (buy <= 0) continue;
+              const eligible = activeLines.filter(
+                (line) =>
+                  !promotion.targetCategoryId ||
+                  line.categoryId === promotion.targetCategoryId
+              );
+              const units = eligible.reduce(
+                (sum, line) => sum + line.quantity,
+                0
+              );
+              const freeUnits = Math.floor(units / (buy + 1));
+              if (freeUnits === 0 || eligible.length === 0) continue;
+              const prices = eligible
+                .flatMap((line) =>
+                  Array.from({ length: line.quantity }, () => line.unitPrice)
+                )
+                .sort((a, b) => a - b);
+              raw = prices
+                .slice(freeUnits, freeUnits * 2)
+                .reduce((sum, price) => sum + price, 0);
             } else {
               const target = promotion.targetSku?.toUpperCase();
               const buy = promotion.buyQuantity ?? 0;
@@ -1320,4 +1342,74 @@ export function staffPerformance(
   return [...rows.values()]
     .filter((row) => row.orders > 0)
     .sort((a, b) => b.netSales - a.netSales);
+}
+
+export type PrepTargetRow = {
+  station: KitchenStation;
+  lines: number;
+  avgActualMinutes: number;
+  avgTargetMinutes: number | null;
+  withinTarget: number;
+  overTarget: number;
+};
+
+export function prepTargetPerformance(data: WorkspaceData): PrepTargetRow[] {
+  const byStation = new Map<
+    KitchenStation,
+    {
+      lines: number;
+      totalActual: number;
+      totalTarget: number;
+      targetCount: number;
+      withinTarget: number;
+      overTarget: number;
+    }
+  >();
+  for (const order of data.orders) {
+    for (const line of order.lines) {
+      if (!line.sentAt || !line.readyAt) continue;
+      if (line.status !== 'ready' && line.status !== 'served') continue;
+      const actual =
+        (new Date(line.readyAt).getTime() - new Date(line.sentAt).getTime()) /
+        60000;
+      if (!Number.isFinite(actual) || actual < 0) continue;
+      const target = data.menuItems.find(
+        (item) => item.id === line.menuItemId
+      )?.targetPrepMinutes;
+      const bucket = byStation.get(line.station) ?? {
+        lines: 0,
+        totalActual: 0,
+        totalTarget: 0,
+        targetCount: 0,
+        withinTarget: 0,
+        overTarget: 0,
+      };
+      bucket.lines += 1;
+      bucket.totalActual += actual;
+      if (target && target > 0) {
+        bucket.totalTarget += target;
+        bucket.targetCount += 1;
+        if (actual <= target) {
+          bucket.withinTarget += 1;
+        } else {
+          bucket.overTarget += 1;
+        }
+      }
+      byStation.set(line.station, bucket);
+    }
+  }
+  return [...byStation.entries()]
+    .map(([station, bucket]) => ({
+      station,
+      lines: bucket.lines,
+      avgActualMinutes:
+        bucket.lines === 0 ? 0 : bucket.totalActual / bucket.lines,
+      avgTargetMinutes:
+        bucket.targetCount === 0
+          ? null
+          : bucket.totalTarget / bucket.targetCount,
+      withinTarget: bucket.withinTarget,
+      overTarget: bucket.overTarget,
+    }))
+    .sort((a, b) => b.lines - a.lines);
 }
