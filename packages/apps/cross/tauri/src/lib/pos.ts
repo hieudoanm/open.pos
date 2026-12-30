@@ -3358,3 +3358,93 @@ export function promoUsageReport(orders: Order[]): PromoUsageRow[] {
   }
   return [...rows.values()].sort((a, b) => b.discountValue - a.discountValue);
 }
+
+export interface ScheduleAdherenceRow {
+  staffName: string;
+  plannedHours: number;
+  actualHours: number;
+  varianceHours: number;
+}
+
+export function scheduleAdherence(
+  plans: {
+    staffId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+  }[],
+  timeClock: { staffId: string; clockInAt: string; clockOutAt?: string }[],
+  staff: { id: string; name: string }[],
+  now: Date
+): ScheduleAdherenceRow[] {
+  const since = new Date(now);
+  since.setDate(since.getDate() - 14);
+  const sinceKey = since.toISOString().slice(0, 10);
+  const rows = new Map<string, { planned: number; actual: number }>();
+  const hoursBetween = (start: string, end: string) => {
+    const [sh, sm] = start.split(':').map(Number);
+    const [eh, em] = end.split(':').map(Number);
+    return Math.max(0, eh * 60 + em - (sh * 60 + sm)) / 60;
+  };
+  for (const plan of plans) {
+    if (plan.date < sinceKey) continue;
+    const row = rows.get(plan.staffId) ?? { planned: 0, actual: 0 };
+    row.planned += hoursBetween(plan.startTime, plan.endTime);
+    rows.set(plan.staffId, row);
+  }
+  for (const entry of timeClock) {
+    if (!entry.clockOutAt) continue;
+    const dateKey = entry.clockInAt.slice(0, 10);
+    if (dateKey < sinceKey) continue;
+    const hours =
+      (new Date(entry.clockOutAt).getTime() -
+        new Date(entry.clockInAt).getTime()) /
+      3_600_000;
+    if (hours <= 0) continue;
+    const row = rows.get(entry.staffId) ?? { planned: 0, actual: 0 };
+    row.actual += hours;
+    rows.set(entry.staffId, row);
+  }
+  return [...rows.entries()]
+    .map(([staffId, row]) => ({
+      staffName: staff.find((member) => member.id === staffId)?.name ?? staffId,
+      plannedHours: Math.round(row.planned * 10) / 10,
+      actualHours: Math.round(row.actual * 10) / 10,
+      varianceHours: Math.round((row.actual - row.planned) * 10) / 10,
+    }))
+    .sort((a, b) => Math.abs(b.varianceHours) - Math.abs(a.varianceHours));
+}
+
+export function reservationLeadTimes(
+  reservations: {
+    createdAt?: string;
+    startsAt: string;
+    status: string;
+  }[]
+): {
+  averageLeadHours: number;
+  sameDayPercent: number;
+  counted: number;
+} {
+  let totalHours = 0;
+  let counted = 0;
+  let sameDay = 0;
+  for (const reservation of reservations) {
+    if (!reservation.createdAt) continue;
+    if (reservation.status === 'cancelled') continue;
+    const created = new Date(reservation.createdAt).getTime();
+    const starts = new Date(reservation.startsAt).getTime();
+    const hours = (starts - created) / 3_600_000;
+    if (!Number.isFinite(hours) || hours < 0) continue;
+    totalHours += hours;
+    counted += 1;
+    if (reservation.createdAt.slice(0, 10) === reservation.startsAt.slice(0, 10)) {
+      sameDay += 1;
+    }
+  }
+  return {
+    averageLeadHours: counted ? Math.round((totalHours / counted) * 10) / 10 : 0,
+    sameDayPercent: counted ? Math.round((sameDay / counted) * 100) : 0,
+    counted,
+  };
+}

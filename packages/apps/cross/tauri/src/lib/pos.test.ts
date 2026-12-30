@@ -9,6 +9,8 @@ import {
   prepTimeByItem,
   inventoryValuation,
   promoUsageReport,
+  scheduleAdherence,
+  reservationLeadTimes,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3477,5 +3479,86 @@ describe('promoUsageReport', () => {
     expect(rows[0].timesApplied).toBe(2);
     expect(rows[0].discountValue).toBe(30000);
     expect(rows[1].discountValue).toBe(8000);
+  });
+});
+
+describe('scheduleAdherence', () => {
+  it('compares planned vs actual hours per staff within the window', () => {
+    const now = new Date('2026-02-10T12:00:00');
+    const rows = scheduleAdherence(
+      [
+        {
+          staffId: 'staff-a',
+          date: '2026-02-09',
+          startTime: '08:00',
+          endTime: '16:00',
+        },
+      ],
+      [
+        {
+          staffId: 'staff-a',
+          clockInAt: '2026-02-09T08:00:00',
+          clockOutAt: '2026-02-09T14:00:00',
+        },
+      ],
+      [{ id: 'staff-a', name: 'Linh' }],
+      now
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].staffName).toBe('Linh');
+    expect(rows[0].plannedHours).toBe(8);
+    expect(rows[0].actualHours).toBe(6);
+    expect(rows[0].varianceHours).toBe(-2);
+  });
+
+  it('ignores entries outside the 14-day window and open punches', () => {
+    const now = new Date('2026-02-10T12:00:00');
+    expect(
+      scheduleAdherence(
+        [
+          {
+            staffId: 'staff-a',
+            date: '2026-01-01',
+            startTime: '08:00',
+            endTime: '16:00',
+          },
+        ],
+        [{ staffId: 'staff-a', clockInAt: '2026-02-09T08:00:00' }],
+        [{ id: 'staff-a', name: 'Linh' }],
+        now
+      )
+    ).toHaveLength(0);
+  });
+});
+
+describe('reservationLeadTimes', () => {
+  it('averages lead hours and computes same-day share', () => {
+    const result = reservationLeadTimes([
+      {
+        createdAt: '2026-02-01T10:00:00',
+        startsAt: '2026-02-03T10:00:00',
+        status: 'booked',
+      },
+      {
+        createdAt: '2026-02-03T09:00:00',
+        startsAt: '2026-02-03T19:00:00',
+        status: 'seated',
+      },
+    ]);
+    expect(result.counted).toBe(2);
+    expect(result.averageLeadHours).toBe(29);
+    expect(result.sameDayPercent).toBe(50);
+  });
+
+  it('skips cancelled and untimestamped reservations', () => {
+    const result = reservationLeadTimes([
+      {
+        createdAt: '2026-02-01T10:00:00',
+        startsAt: '2026-02-03T10:00:00',
+        status: 'cancelled',
+      },
+      { startsAt: '2026-02-03T10:00:00', status: 'booked' },
+    ]);
+    expect(result.counted).toBe(0);
   });
 });

@@ -74,6 +74,8 @@ import {
   prepTimeByItem,
   inventoryValuation,
   promoUsageReport,
+  scheduleAdherence,
+  reservationLeadTimes,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -7323,6 +7325,87 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Schedule adherence</h2>
+            {(() => {
+              const rows = scheduleAdherence(
+                data.shiftPlans ?? [],
+                data.timeClock ?? [],
+                data.staff ?? [],
+                new Date()
+              ).slice(0, 8);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No planned shifts or punches in the last 14 days.
+                  </p>
+                );
+              }
+              return (
+                <ul className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <li
+                      key={row.staffName}
+                      className="flex items-center justify-between gap-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {row.staffName}
+                      </span>
+                      <span className="text-base-content/50 font-mono text-xs">
+                        {row.actualHours}h / {row.plannedHours}h
+                      </span>
+                      <span
+                        className={`badge badge-xs font-mono ${
+                          Math.abs(row.varianceHours) < 1
+                            ? 'badge-success'
+                            : row.varianceHours < 0
+                              ? 'badge-error'
+                              : 'badge-warning'
+                        }`}
+                      >
+                        {row.varianceHours >= 0 ? '+' : ''}
+                        {row.varianceHours}h
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Reservation lead time</h2>
+            {(() => {
+              const lead = reservationLeadTimes(data.reservations);
+              if (lead.counted === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No reservations with booking timestamps yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3">
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span>Average booked in advance</span>
+                    <span className="font-mono font-black">
+                      {lead.averageLeadHours}h
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span className="text-base-content/60">
+                      Same-day bookings
+                    </span>
+                    <span className="font-mono font-bold">
+                      {lead.sameDayPercent}%
+                    </span>
+                  </div>
+                  <p className="text-base-content/40 mt-1 text-xs">
+                    across {lead.counted} reservation(s)
+                  </p>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Inventory valuation</h2>
             {(() => {
               const valuation = inventoryValuation(
@@ -9054,7 +9137,7 @@ const activeTicketCount = data.orders.reduce(
               run(
                 () =>
                   pos.addShiftPlan({
-                    staffName: String(form.get('staffName') ?? ''),
+                    staffId: String(form.get('staffId') ?? ''),
                     date: String(form.get('date') ?? ''),
                     startTime: String(form.get('startTime') ?? ''),
                     endTime: String(form.get('endTime') ?? ''),
@@ -9064,13 +9147,21 @@ const activeTicketCount = data.orders.reduce(
               );
               event.currentTarget.reset();
             }}>
-            <input
-              className="input input-bordered input-xs"
-              name="staffName"
-              placeholder="Staff name"
-              aria-label="Shift staff name"
+            <select
+              className="select select-bordered select-xs"
+              name="staffId"
+              aria-label="Shift staff member"
               required
-            />
+            >
+              <option value="">Staff member…</option>
+              {(data.staff ?? [])
+                .filter((member) => member.active)
+                .map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                  </option>
+                ))}
+            </select>
             <input
               className="input input-bordered input-xs"
               type="date"
@@ -9119,7 +9210,10 @@ const activeTicketCount = data.orders.reduce(
                   className="flex items-center justify-between gap-2 text-sm"
                 >
                   <span className="min-w-0 flex-1 truncate">
-                    <span className="font-bold">{plan.staffName}</span>{' '}
+                    <span className="font-bold">
+                      {data.staff?.find((member) => member.id === plan.staffId)
+                        ?.name ?? plan.staffId}
+                    </span>{' '}
                     <span className="text-base-content/50 font-mono text-xs">
                       {plan.date.slice(5)} {plan.startTime}–{plan.endTime}
                     </span>
@@ -9132,7 +9226,7 @@ const activeTicketCount = data.orders.reduce(
                   </span>
                   <button
                     className="btn btn-ghost btn-xs text-error"
-                    aria-label={`Remove shift for ${plan.staffName}`}
+                    aria-label={`Remove shift for ${data.staff?.find((member) => member.id === plan.staffId)?.name ?? plan.staffId}`}
                     onClick={() =>
                       run(() => pos.removeShiftPlan(plan.id), 'Shift removed.')
                     }>

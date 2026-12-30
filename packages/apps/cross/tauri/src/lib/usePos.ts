@@ -121,7 +121,7 @@ export interface PosState {
   ) => void;
   mergeCustomers: (sourceId: string, targetId: string) => void;
   addShiftPlan: (input: {
-    staffName: string;
+    staffId: string;
     date: string;
     startTime: string;
     endTime: string;
@@ -352,7 +352,7 @@ export interface PosState {
   importOnlineOrder: (json: string) => string;
   acceptOnlineOrder: (inboxId: string) => string;
   rejectOnlineOrder: (inboxId: string, reason?: string) => void;
-  createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
+  createReservation: (input: Omit<Reservation, 'id' | 'status' | 'createdAt'>) => string;
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
   markNoShow: (reservationId: string) => void;
@@ -971,14 +971,14 @@ export function usePos(): PosState {
 
   const addShiftPlan = useCallback(
     (input: {
-      staffName: string;
+      staffId: string;
       date: string;
       startTime: string;
       endTime: string;
       note?: string;
     }) => {
-      if (!input.staffName.trim()) {
-        throw new Error('Staff name is required.');
+      if (!data.staff?.some((member) => member.id === input.staffId)) {
+        throw new Error('Choose a staff member.');
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
         throw new Error('Date must be YYYY-MM-DD.');
@@ -998,7 +998,7 @@ export function usePos(): PosState {
           ...(current.shiftPlans ?? []),
           {
             id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            staffName: input.staffName.trim(),
+            staffId: input.staffId,
             date: input.date,
             startTime: input.startTime,
             endTime: input.endTime,
@@ -1007,7 +1007,7 @@ export function usePos(): PosState {
         ],
       }));
     },
-    []
+    [data.staff]
   );
 
   const removeShiftPlan = useCallback((planId: string) => {
@@ -3655,7 +3655,7 @@ export function usePos(): PosState {
   }, []);
 
   const createReservation = useCallback(
-    (input: Omit<Reservation, 'id' | 'status'>) => {
+    (input: Omit<Reservation, 'id' | 'status' | 'createdAt'>) => {
       if (!input.customerName.trim())
         throw new Error('Customer name is required.');
       if (input.partySize <= 0) throw new Error('Party size must be positive.');
@@ -3669,6 +3669,7 @@ export function usePos(): PosState {
         ...input,
         id: makeId('res'),
         status: 'booked',
+        createdAt: new Date().toISOString(),
       };
       setData((current) => ({
         ...current,

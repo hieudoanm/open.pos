@@ -170,3 +170,6 @@
 133. ~~inventory valuation~~ (done: total stock value at latest purchase cost with per-ingredient breakdown)
 134. ~~staff shift scheduling~~ (done: planned-shift rota with validated dates/times, add/remove in the team section)
 135. ~~promotion usage report~~ (done: per-promotion application counts and discount value given)
+136. ~~reservation lead time~~ (done: booking timestamps captured at creation; average lead hours and same-day share analytics)
+137. ~~schedule adherence~~ (done: planned vs clocked hours per staff over 14 days with variance badges; shift plans keyed to staff members)
+138. ~~staff-linked shift plans~~ (done: schedule entries reference staff member IDs with a picker, enabling the adherence join)

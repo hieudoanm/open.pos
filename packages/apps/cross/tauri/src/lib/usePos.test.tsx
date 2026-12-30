@@ -3753,7 +3753,7 @@ describe('shift planning', () => {
     const { result } = renderHook(() => usePos());
     act(() => {
       result.current.addShiftPlan({
-        staffName: 'Linh',
+        staffId: result.current.data.staff?.[0]?.id ?? 'staff-1',
         date: '2026-02-01',
         startTime: '08:00',
         endTime: '16:00',
@@ -3762,7 +3762,7 @@ describe('shift planning', () => {
     });
     const plans = result.current.data.shiftPlans ?? [];
     expect(plans).toHaveLength(1);
-    expect(plans[0].staffName).toBe('Linh');
+    expect(plans[0].staffId).toBe(result.current.data.staff?.[0]?.id ?? 'staff-1');
     expect(plans[0].note).toBe('opener');
     act(() => {
       result.current.removeShiftPlan(plans[0].id);
@@ -3775,17 +3775,17 @@ describe('shift planning', () => {
     expect(() =>
       act(() => {
         result.current.addShiftPlan({
-          staffName: ' ',
+          staffId: 'no-such-staff',
           date: '2026-02-01',
           startTime: '08:00',
           endTime: '16:00',
         });
       })
-    ).toThrow(/Staff name is required/);
+    ).toThrow(/Choose a staff member/);
     expect(() =>
       act(() => {
         result.current.addShiftPlan({
-          staffName: 'Linh',
+          staffId: result.current.data.staff?.[0]?.id ?? 'staff-1',
           date: '01/02/2026',
           startTime: '08:00',
           endTime: '16:00',
@@ -3795,12 +3795,32 @@ describe('shift planning', () => {
     expect(() =>
       act(() => {
         result.current.addShiftPlan({
-          staffName: 'Linh',
+          staffId: result.current.data.staff?.[0]?.id ?? 'staff-1',
           date: '2026-02-01',
           startTime: '16:00',
           endTime: '08:00',
         });
       })
     ).toThrow(/after start/);
+  });
+});
+
+describe('reservation booking timestamps', () => {
+  it('captures createdAt when a reservation is booked', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createReservation({
+        customerName: 'Test Guest',
+        phone: '090',
+        partySize: 2,
+        startsAt: '2026-02-03T19:00:00',
+        note: '',
+      });
+    });
+    const reservation = result.current.data.reservations.find(
+      (entry) => entry.customerName === 'Test Guest'
+    )!;
+    expect(reservation.createdAt).toBeTruthy();
+    expect(new Date(reservation.createdAt!).getTime()).toBeGreaterThan(0);
   });
 });

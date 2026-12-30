@@ -208,6 +208,7 @@ export interface Reservation {
   tableId?: string;
   status: 'booked' | 'seated' | 'completed' | 'cancelled' | 'noShow';
   note: string;
+  createdAt?: string;
   depositAmount?: number;
   depositMethod?: PaymentMethod;
 }
@@ -322,7 +323,7 @@ export interface TabSettlement {
 
 export interface ShiftPlan {
   id: string;
-  staffName: string;
+  staffId: string;
   date: string;
   startTime: string;
   endTime: string;
