@@ -67,6 +67,9 @@
 37. ~~keyboard shortcuts~~ (done: register hotkeys with input-focus safety)
 38. ~~customer display~~ (done: `?display` second-screen mode, live synced)
 39. ~~reservation deposits~~ (done: applied as payments when seated)
+40. ~~restaurant profile~~ (done: editable receipt identity and footer message)
+41. ~~denomination counting~~ (done: bill-count cash reconciliation at close)
+42. ~~losses report~~ (done: consolidated waste, void and refund analytics)
 
 ## Next vertical slices
 

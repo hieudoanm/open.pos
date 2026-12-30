@@ -1037,3 +1037,67 @@ export function serviceChargeRateForChannel(
   }
   return channel === 'dineIn' ? restaurant.serviceChargeRate : 0;
 }
+
+export interface LossReport {
+  wasteCost: number;
+  voidedValue: number;
+  refundAmount: number;
+  total: number;
+  wasteByIngredient: { ingredientId: string; quantity: number; cost: number }[];
+  refundCount: number;
+  voidedLineCount: number;
+}
+
+export function buildLossReport(data: WorkspaceData): LossReport {
+  const wasteMovements = data.stockMovements.filter(
+    (movement) => movement.type === 'waste'
+  );
+  const wasteByIngredient = new Map<string, { quantity: number; cost: number }>();
+  for (const movement of wasteMovements) {
+    const ingredient = data.ingredients.find(
+      (candidate) => candidate.id === movement.ingredientId
+    );
+    const cost = Math.round(
+      Math.abs(movement.quantity) * (ingredient?.unitCost ?? 0)
+    );
+    const entry = wasteByIngredient.get(movement.ingredientId) ?? {
+      quantity: 0,
+      cost: 0,
+    };
+    entry.quantity += Math.abs(movement.quantity);
+    entry.cost += cost;
+    wasteByIngredient.set(movement.ingredientId, entry);
+  }
+  const wasteCost = [...wasteByIngredient.values()].reduce(
+    (sum, entry) => sum + entry.cost,
+    0
+  );
+  let voidedValue = 0;
+  let voidedLineCount = 0;
+  let refundAmount = 0;
+  let refundCount = 0;
+  for (const order of data.orders) {
+    if (order.status === 'cancelled') continue;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') {
+        voidedLineCount += 1;
+        voidedValue += Math.max(0, calculateLineAmount(line) - (line.discountAmount ?? 0));
+      }
+    }
+    for (const refund of order.refunds ?? []) {
+      refundCount += 1;
+      refundAmount += refund.amount;
+    }
+  }
+  return {
+    wasteCost,
+    voidedValue,
+    refundAmount,
+    total: wasteCost + voidedValue + refundAmount,
+    wasteByIngredient: [...wasteByIngredient.entries()].map(
+      ([ingredientId, entry]) => ({ ingredientId, ...entry })
+    ),
+    refundCount,
+    voidedLineCount,
+  };
+}

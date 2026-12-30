@@ -157,6 +157,7 @@ export interface Shift {
   closedAt?: string;
   openingCash: number;
   closingCash?: number;
+  cashCounts?: { denomination: number; count: number }[];
   status: 'open' | 'closed';
 }
 
@@ -224,6 +225,7 @@ export interface RestaurantProfile {
   serviceChargeRate: number;
   serviceChargeByChannel?: ServiceChargeByChannel;
   defaultVatRate: number;
+  receiptFooter?: string;
 }
 
 export interface WorkspaceData {

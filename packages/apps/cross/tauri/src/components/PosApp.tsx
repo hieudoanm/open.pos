@@ -34,7 +34,7 @@ import {
 } from 'react-icons/pi';
 
 import {
-  applicablePromotions,
+  buildLossReport,  applicablePromotions,
   buildAccountingExport,
   isItemAvailableAt,
   calculateLineAmount,
@@ -111,6 +111,10 @@ const MODULES: Array<{ id: ModuleId; label: string; icon: typeof PiGauge }> = [
   { id: 'orders', label: 'Online orders', icon: PiGlobe },
   { id: 'reports', label: 'Reports', icon: PiChartLineUp },
   { id: 'settings', label: 'Settings', icon: PiArrowCounterClockwise },
+];
+
+const CASH_DENOMINATIONS = [
+  500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000,
 ];
 
 const CHANNEL_LABELS: Record<OrderChannel, string> = {
@@ -481,6 +485,8 @@ export default function PosApp() {
   const [cashier, setCashier] = useState('');
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
+  const [showDenomCount, setShowDenomCount] = useState(false);
+  const [denomCounts, setDenomCounts] = useState<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -4298,6 +4304,75 @@ export default function PosApp() {
           })()}
         </Card>
         <Card>
+          <h2 className="text-lg font-black">Losses — waste, voids & refunds</h2>
+          {(() => {
+            const losses = buildLossReport(data);
+            if (losses.total === 0) {
+              return (
+                <p className="text-base-content/50 mt-4 text-sm">
+                  No recorded losses — waste, voided lines and refunds appear
+                  here.
+                </p>
+              );
+            }
+            return (
+              <>
+                <div className="mt-3 grid grid-cols-3 gap-3 text-center">
+                  <div>
+                    <p className="text-base-content/50 text-xs">Waste</p>
+                    <p className="font-mono font-bold">
+                      {formatVnd(losses.wasteCost)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">
+                      Voided lines ({losses.voidedLineCount})
+                    </p>
+                    <p className="font-mono font-bold">
+                      {formatVnd(losses.voidedValue)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">
+                      Refunds ({losses.refundCount})
+                    </p>
+                    <p className="font-mono font-bold">
+                      {formatVnd(losses.refundAmount)}
+                    </p>
+                  </div>
+                </div>
+                <div className="border-base-300 mt-3 flex justify-between border-t border-dashed pt-2 text-sm font-black">
+                  <span>Total losses</span>
+                  <span className="text-error font-mono">
+                    {formatVnd(losses.total)}
+                  </span>
+                </div>
+                {losses.wasteByIngredient.length > 0 ? (
+                  <div className="mt-3 space-y-1">
+                    {losses.wasteByIngredient.slice(0, 6).map((row) => (
+                      <div
+                        key={row.ingredientId}
+                        className="flex justify-between text-xs">
+                        <span>
+                          {data.ingredients.find(
+                            (ingredient) => ingredient.id === row.ingredientId
+                          )?.name ?? row.ingredientId}{' '}
+                          <span className="text-base-content/45">
+                            ×{row.quantity}
+                          </span>
+                        </span>
+                        <span className="font-mono">
+                          {formatVnd(row.cost)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            );
+          })()}
+        </Card>
+        <Card>
           <h2 className="text-lg font-black">Sales — last 14 days</h2>
           {(() => {
             const trend = dailySalesTrend(data.orders, 14);
@@ -4541,11 +4616,22 @@ export default function PosApp() {
               className="mt-4 grid gap-3 sm:grid-cols-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (currentShift)
-                  run(
-                    () => pos.closeShift(currentShift.id, Number(closingCash)),
-                    'Shift closed.'
-                  );
+                if (!currentShift) return;
+                const entries = CASH_DENOMINATIONS.map((denomination) => ({
+                  denomination,
+                  count: Number(denomCounts[denomination] ?? 0) || 0,
+                })).filter((entry) => entry.count > 0);
+                run(
+                  () =>
+                    pos.closeShift(
+                      currentShift.id,
+                      Number(closingCash),
+                      entries.length > 0 ? entries : undefined
+                    ),
+                  'Shift closed.'
+                );
+                setDenomCounts({});
+                setShowDenomCount(false);
               }}>
               <input
                 className="input input-bordered input-sm sm:col-span-2"
@@ -4561,6 +4647,54 @@ export default function PosApp() {
                 disabled={!currentShift}>
                 Close
               </button>
+              <div className="sm:col-span-3">
+                <button
+                  className="btn btn-ghost btn-xs"
+                  type="button"
+                  disabled={!currentShift}
+                  onClick={() => setShowDenomCount((open) => !open)}>
+                  {showDenomCount ? 'Hide' : 'Count by denominations'}
+                </button>
+                {showDenomCount ? (
+                  <div className="mt-2 space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      {CASH_DENOMINATIONS.map((denomination) => (
+                        <label
+                          key={denomination}
+                          className="flex items-center gap-1 text-xs">
+                          <span className="w-16 text-right font-mono">
+                            {formatVnd(denomination)}
+                          </span>
+                          <span>×</span>
+                          <input
+                            className="input input-bordered input-xs w-14 font-mono"
+                            type="number"
+                            min="0"
+                            value={denomCounts[denomination] ?? ''}
+                            onChange={(event) => {
+                              const next = {
+                                ...denomCounts,
+                                [denomination]: event.target.value,
+                              };
+                              setDenomCounts(next);
+                              const total = CASH_DENOMINATIONS.reduce(
+                                (sum, denom) =>
+                                  sum +
+                                  denom * (Number(next[denom] ?? 0) || 0),
+                                0
+                              );
+                              setClosingCash(String(total));
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-base-content/55 text-xs">
+                      Counted total auto-fills the closing cash above.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             </form>
           </Card>
         </div>
@@ -4573,28 +4707,71 @@ export default function PosApp() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <h2 className="text-lg font-black">Restaurant profile</h2>
-          <dl className="mt-4 space-y-3 text-sm">
-            <div className="flex justify-between gap-4">
-              <dt className="text-base-content/50">Name</dt>
-              <dd className="text-right font-bold">{data.restaurant.name}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-base-content/50">Address</dt>
-              <dd className="text-right">{data.restaurant.address}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-base-content/50">Phone</dt>
-              <dd>{data.restaurant.phone}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-base-content/50">Currency</dt>
-              <dd className="font-mono">{data.restaurant.currency}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-base-content/50">Service charge</dt>
-              <dd>{Math.round(data.restaurant.serviceChargeRate * 100)}%</dd>
-            </div>
-          </dl>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Printed on every receipt and ticket.
+          </p>
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              run(
+                () =>
+                  pos.updateRestaurantProfile({
+                    name: String(form.get('restaurantName') ?? ''),
+                    address: String(form.get('restaurantAddress') ?? ''),
+                    phone: String(form.get('restaurantPhone') ?? ''),
+                    receiptFooter: String(
+                      form.get('receiptFooter') ?? ''
+                    ).trim(),
+                  }),
+                'Profile updated.'
+              );
+            }}>
+            <label className="block text-sm">
+              <span className="text-base-content/50">Name</span>
+              <input
+                className="input input-bordered input-sm mt-1 w-full"
+                name="restaurantName"
+                required
+                defaultValue={data.restaurant.name}
+                key={`name-${data.restaurant.name}`}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-base-content/50">Address</span>
+              <input
+                className="input input-bordered input-sm mt-1 w-full"
+                name="restaurantAddress"
+                defaultValue={data.restaurant.address}
+                key={`addr-${data.restaurant.address}`}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-base-content/50">Phone</span>
+              <input
+                className="input input-bordered input-sm mt-1 w-full"
+                name="restaurantPhone"
+                defaultValue={data.restaurant.phone}
+                key={`phone-${data.restaurant.phone}`}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-base-content/50">
+                Receipt footer message
+              </span>
+              <input
+                className="input input-bordered input-sm mt-1 w-full"
+                name="receiptFooter"
+                placeholder="Thank you — see you again!"
+                defaultValue={data.restaurant.receiptFooter ?? ''}
+                key={`footer-${data.restaurant.receiptFooter ?? ''}`}
+              />
+            </label>
+            <button className="btn btn-primary btn-sm" type="submit">
+              Save profile
+            </button>
+          </form>
         </Card>
         <Card>
           <h2 className="text-lg font-black">Service charge by channel</h2>
@@ -5233,6 +5410,11 @@ export default function PosApp() {
                         </div>
                       ))
                     )}
+                    {data.restaurant.receiptFooter ? (
+                      <p className="text-base-content/55 mt-4 text-center text-xs italic">
+                        {data.restaurant.receiptFooter}
+                      </p>
+                    ) : null}
                     <div className="mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"
@@ -5491,6 +5673,25 @@ export default function PosApp() {
                               {formatVnd(shift.closingCash)}
                             </span>
                           </div>
+                          {shift.cashCounts?.length ? (
+                            <div className="text-base-content/55 space-y-0.5 text-xs">
+                              {shift.cashCounts.map((entry) => (
+                                <div
+                                  key={entry.denomination}
+                                  className="flex justify-between">
+                                  <span>
+                                    {formatVnd(entry.denomination)} ×{' '}
+                                    {entry.count}
+                                  </span>
+                                  <span className="font-mono">
+                                    {formatVnd(
+                                      entry.denomination * entry.count
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
                           <div
                             className={`flex justify-between font-bold ${variance === 0 ? '' : 'text-error'}`}>
                             <span>Variance</span>
@@ -5507,6 +5708,11 @@ export default function PosApp() {
                         </p>
                       )}
                     </div>
+                    {data.restaurant.receiptFooter ? (
+                      <p className="text-base-content/55 mt-4 text-center text-xs italic">
+                        {data.restaurant.receiptFooter}
+                      </p>
+                    ) : null}
                     <div className="mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"
@@ -5644,6 +5850,11 @@ export default function PosApp() {
                         </div>
                       ) : null}
                     </div>
+                    {data.restaurant.receiptFooter ? (
+                      <p className="text-base-content/55 mt-4 text-center text-xs italic">
+                        {data.restaurant.receiptFooter}
+                      </p>
+                    ) : null}
                     <div className="mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"

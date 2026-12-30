@@ -32,6 +32,7 @@ import type {
   Category,
   Customer,
   Promotion,
+  RestaurantProfile,
   ServiceChargeByChannel,
   StaffMember,
   StaffRole,
@@ -133,7 +134,14 @@ export interface PosState {
   moveTablePosition: (tableId: string, posX: number, posY: number) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
-  closeShift: (shiftId: string, closingCash: number) => void;
+  closeShift: (
+    shiftId: string,
+    closingCash: number,
+    cashCounts?: { denomination: number; count: number }[]
+  ) => void;
+  updateRestaurantProfile: (
+    patch: Partial<Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter'>>
+  ) => void;
   receiveStock: (
     ingredientId: string,
     quantity: number,
@@ -1296,11 +1304,24 @@ export function usePos(): PosState {
   );
 
   const closeShift = useCallback(
-    (shiftId: string, closingCash: number) => {
+    (
+      shiftId: string,
+      closingCash: number,
+      cashCounts?: { denomination: number; count: number }[]
+    ) => {
       const shift = data.shifts.find((candidate) => candidate.id === shiftId);
       if (!shift) throw new Error('Shift not found.');
       if (shift.status !== 'open') throw new Error('Shift is already closed.');
-      if (closingCash < 0) throw new Error('Closing cash cannot be negative.');
+      if (!Number.isFinite(closingCash) || closingCash < 0)
+        throw new Error('Closing cash cannot be negative.');
+      if (cashCounts) {
+        const countedTotal = cashCounts.reduce(
+          (sum, entry) => sum + entry.denomination * entry.count,
+          0
+        );
+        if (countedTotal !== closingCash)
+          throw new Error('Denomination count does not match closing cash.');
+      }
       setData((current) => ({
         ...current,
         shifts: current.shifts.map((candidate) =>
@@ -1310,12 +1331,33 @@ export function usePos(): PosState {
                 status: 'closed' as const,
                 closingCash,
                 closedAt: new Date().toISOString(),
+                ...(cashCounts ? { cashCounts } : {}),
               }
             : candidate
         ),
       }));
     },
     [data.shifts]
+  );
+
+  const updateRestaurantProfile = useCallback(
+    (
+      patch: Partial<
+        Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter'>
+      >
+    ) => {
+      if (patch.name !== undefined && !patch.name.trim())
+        throw new Error('Restaurant name is required.');
+      setData((current) => ({
+        ...current,
+        restaurant: {
+          ...current.restaurant,
+          ...patch,
+          ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+        },
+      }));
+    },
+    []
   );
 
   const receiveStock = useCallback(
@@ -2296,6 +2338,7 @@ export function usePos(): PosState {
     transferOrder,
     openShift,
     closeShift,
+    updateRestaurantProfile,
     receiveStock,
     createSupplier,
     toggleSupplier,

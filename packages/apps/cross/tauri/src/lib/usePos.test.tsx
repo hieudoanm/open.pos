@@ -1833,3 +1833,92 @@ describe('reservation deposits', () => {
     ).toHaveLength(0);
   });
 });
+
+describe('shift denomination counting', () => {
+  it('stores cash counts when the total matches closing cash', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.closeShift('shift-morning', 600000);
+    });
+    act(() => {
+      result.current.openShift('Evening', 500000);
+    });
+    const shift = result.current.data.shifts[0];
+    act(() => {
+      result.current.closeShift(shift.id, 700000, [
+        { denomination: 500000, count: 1 },
+        { denomination: 100000, count: 2 },
+      ]);
+    });
+    const closed = result.current.data.shifts.find(
+      (candidate) => candidate.id === shift.id
+    );
+    expect(closed?.status).toBe('closed');
+    expect(closed?.cashCounts).toHaveLength(2);
+  });
+
+  it('rejects mismatched denomination totals', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.closeShift('shift-morning', 600000);
+    });
+    act(() => {
+      result.current.openShift('Evening', 500000);
+    });
+    const shift = result.current.data.shifts[0];
+    expect(() => {
+      act(() => {
+        result.current.closeShift(shift.id, 700000, [
+          { denomination: 500000, count: 1 },
+        ]);
+      });
+    }).toThrow('Denomination count does not match closing cash.');
+    const still = result.current.data.shifts.find(
+      (candidate) => candidate.id === shift.id
+    );
+    expect(still?.status).toBe('open');
+  });
+
+  it('still closes without denominations', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.closeShift('shift-morning', 600000);
+    });
+    act(() => {
+      result.current.openShift('Evening', 500000);
+    });
+    const shift = result.current.data.shifts[0];
+    act(() => {
+      result.current.closeShift(shift.id, 650000);
+    });
+    expect(
+      result.current.data.shifts.find((candidate) => candidate.id === shift.id)
+        ?.cashCounts
+    ).toBeUndefined();
+  });
+});
+
+describe('updateRestaurantProfile', () => {
+  it('updates profile fields and receipt footer', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.updateRestaurantProfile({
+        name: 'New Name Cafe',
+        receiptFooter: 'Cảm ơn quý khách!',
+      });
+    });
+    expect(result.current.data.restaurant.name).toBe('New Name Cafe');
+    expect(result.current.data.restaurant.receiptFooter).toBe(
+      'Cảm ơn quý khách!'
+    );
+  });
+
+  it('rejects an empty restaurant name', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() => {
+      act(() => {
+        result.current.updateRestaurantProfile({ name: '   ' });
+      });
+    }).toThrow('Restaurant name is required.');
+  });
+});

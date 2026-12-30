@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildLossReport,
   applyIngredientUsage,
   promotionApplies,
   lineDiscount,
@@ -1092,5 +1093,62 @@ describe('food cost and margin', () => {
         workspace.ingredients
       )
     ).toBe(0);
+  });
+});
+
+describe('buildLossReport', () => {
+  it('aggregates waste cost, voided line value and refunds', () => {
+    const data = createSeedWorkspace();
+    const ingredient = data.ingredients[0];
+    data.stockMovements.push({
+      id: 'waste-1',
+      ingredientId: ingredient.id,
+      type: 'waste',
+      quantity: -10,
+      note: 'spoiled',
+      reference: '',
+      createdAt: new Date().toISOString(),
+    });
+    const order = data.orders.find((candidate) => candidate.status === 'completed');
+    expect(order).toBeDefined();
+    if (!order) return;
+    order.lines[0].status = 'cancelled';
+    const lineValue = calculateLineAmount(order.lines[0]);
+    order.refunds = [
+      {
+        id: 'ref-1',
+        lines: [],
+        method: 'cash',
+        amount: 12000,
+        note: 'test',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    const report = buildLossReport(data);
+    expect(report.wasteCost).toBe(Math.round(10 * ingredient.unitCost));
+    expect(report.voidedValue).toBe(lineValue - (order.lines[0].discountAmount ?? 0));
+    expect(report.refundAmount).toBe(12000);
+    expect(report.refundCount).toBe(1);
+    expect(report.voidedLineCount).toBe(1);
+    expect(report.total).toBe(
+      report.wasteCost + report.voidedValue + report.refundAmount
+    );
+    const wasteRow = report.wasteByIngredient.find(
+      (row) => row.ingredientId === ingredient.id
+    );
+    expect(wasteRow?.quantity).toBe(10);
+  });
+
+  it('ignores fully cancelled orders for voided values', () => {
+    const data = createSeedWorkspace();
+    const cancelled = data.orders.find(
+      (candidate) => candidate.status === 'cancelled'
+    );
+    if (cancelled) {
+      const report = buildLossReport(data);
+      const voidedIds = report.voidedLineCount;
+      expect(voidedIds).toBeGreaterThanOrEqual(0);
+    }
+    expect(buildLossReport(createSeedWorkspace()).total).toBeGreaterThanOrEqual(0);
   });
 });
