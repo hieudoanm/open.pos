@@ -143,3 +143,6 @@
 106. ~~refund reason capture~~ (done: mandatory categorized reasons on refunds with a refunds-by-reason loss-control breakdown)
 107. ~~seating duration alerts~~ (done: color-coded occupancy times, long-seating warnings at 60/90 minutes with an overtime summary strip)
 108. ~~gift cards~~ (done: stored-value issuance with generated codes, balance-debiting redemption as a payment method)
+109. ~~discount approval threshold~~ (done: configurable đ threshold — discounts above it require a manager PIN at close)
+110. ~~price change audit log~~ (done: menu price edits recorded with old/new prices and timestamps, surfaced in reports)
+111. ~~shift handover notes~~ (done: closing-shift notes validated and persisted, surfaced in the shift report list)

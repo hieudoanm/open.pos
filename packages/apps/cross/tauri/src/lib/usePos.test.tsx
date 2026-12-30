@@ -3302,3 +3302,82 @@ describe('refund reasons', () => {
     expect((refunded.refunds ?? []).at(-1)?.reason).toBe('wrongOrder');
   });
 });
+
+describe('price change audit', () => {
+  it('logs price changes with old and new prices', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.updateMenuItem('menu-flan', { price: 45000 });
+    });
+    const history = result.current.data.priceHistory ?? [];
+    expect(history).toHaveLength(1);
+    expect(history[0].menuItemId).toBe('menu-flan');
+    expect(history[0].newPrice).toBe(45000);
+    expect(history[0].oldPrice).toBeGreaterThan(0);
+    expect(history[0].itemName).toBeTruthy();
+  });
+
+  it('does not log when the price is unchanged or other fields change', () => {
+    const { result } = renderHook(() => usePos());
+    const item = result.current.data.menuItems.find(
+      (entry) => entry.id === 'menu-flan'
+    )!;
+    act(() => {
+      result.current.updateMenuItem('menu-flan', { price: item.price });
+    });
+    act(() => {
+      result.current.updateMenuItem('menu-flan', { soldOut: true });
+    });
+    expect(result.current.data.priceHistory ?? []).toHaveLength(0);
+  });
+});
+
+describe('shift handover notes', () => {
+  it('persists the handover note on close and validates length', () => {
+    const { result } = renderHook(() => usePos());
+    const shift = result.current.data.shifts.find(
+      (candidate) => candidate.status === 'open'
+    )!;
+    act(() => {
+      result.current.closeShift(shift.id, 100000, undefined, 'Low on change');
+    });
+    const closed = result.current.data.shifts.find(
+      (candidate) => candidate.id === shift.id
+    )!;
+    expect(closed.handoverNote).toBe('Low on change');
+    expect(closed.status).toBe('closed');
+  });
+
+  it('rejects overlong notes and omits empty ones', () => {
+    const { result } = renderHook(() => usePos());
+    const shift = result.current.data.shifts.find(
+      (candidate) => candidate.status === 'open'
+    )!;
+    expect(() =>
+      act(() => {
+        result.current.closeShift(shift.id, 100000, undefined, 'x'.repeat(501));
+      })
+    ).toThrow(/500 characters/);
+    act(() => {
+      result.current.closeShift(shift.id, 100000, undefined, '   ');
+    });
+    const closed = result.current.data.shifts.find(
+      (candidate) => candidate.id === shift.id
+    )!;
+    expect(closed.handoverNote).toBeUndefined();
+  });
+});
+
+describe('discount approval threshold setting', () => {
+  it('persists the threshold on the restaurant profile', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.updateRestaurantProfile({
+        discountApprovalThreshold: 50000,
+      });
+    });
+    expect(result.current.data.restaurant.discountApprovalThreshold).toBe(
+      50000
+    );
+  });
+});

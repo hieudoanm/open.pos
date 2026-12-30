@@ -32,6 +32,7 @@ import {
 import { createSeedWorkspace } from './seed';
 import type {
   CashEvent,
+  PriceChange,
   Category,
   Customer,
   Promotion,
@@ -189,10 +190,21 @@ export interface PosState {
   closeShift: (
     shiftId: string,
     closingCash: number,
-    cashCounts?: { denomination: number; count: number }[]
+    cashCounts?: { denomination: number; count: number }[],
+    handoverNote?: string
   ) => void;
   updateRestaurantProfile: (
-    patch: Partial<Pick<RestaurantProfile, 'name' | 'address' | 'phone' | 'receiptFooter' | 'blindClose'>>
+    patch: Partial<
+      Pick<
+        RestaurantProfile,
+        | 'name'
+        | 'address'
+        | 'phone'
+        | 'receiptFooter'
+        | 'blindClose'
+        | 'discountApprovalThreshold'
+      >
+    >
   ) => void;
   receiveStock: (
     ingredientId: string,
@@ -2015,13 +2027,17 @@ export function usePos(): PosState {
     (
       shiftId: string,
       closingCash: number,
-      cashCounts?: { denomination: number; count: number }[]
+      cashCounts?: { denomination: number; count: number }[],
+      handoverNote?: string
     ) => {
       const shift = data.shifts.find((candidate) => candidate.id === shiftId);
       if (!shift) throw new Error('Shift not found.');
       if (shift.status !== 'open') throw new Error('Shift is already closed.');
       if (!Number.isFinite(closingCash) || closingCash < 0)
         throw new Error('Closing cash cannot be negative.');
+      if (handoverNote !== undefined && handoverNote.length > 500) {
+        throw new Error('Handover notes are limited to 500 characters.');
+      }
       if (cashCounts) {
         const countedTotal = cashCounts.reduce(
           (sum, entry) => sum + entry.denomination * entry.count,
@@ -2040,6 +2056,9 @@ export function usePos(): PosState {
                 closingCash,
                 closedAt: new Date().toISOString(),
                 ...(cashCounts ? { cashCounts } : {}),
+                ...(handoverNote?.trim()
+                  ? { handoverNote: handoverNote.trim() }
+                  : {}),
               }
             : candidate
         ),
@@ -2053,7 +2072,12 @@ export function usePos(): PosState {
       patch: Partial<
         Pick<
           RestaurantProfile,
-          'name' | 'address' | 'phone' | 'receiptFooter' | 'blindClose'
+          | 'name'
+          | 'address'
+          | 'phone'
+          | 'receiptFooter'
+          | 'blindClose'
+          | 'discountApprovalThreshold'
         >
       >
     ) => {
@@ -2267,22 +2291,42 @@ export function usePos(): PosState {
       if (patch.name !== undefined && !patch.name.trim()) {
         throw new Error('Item name is required.');
       }
-      setData((current) => ({
-        ...current,
-        menuItems: current.menuItems.map((item) =>
-          item.id === itemId
-            ? {
-                ...item,
-                ...patch,
-                name: patch.name?.trim() ?? item.name,
-                price:
-                  patch.price !== undefined
-                    ? Math.round(patch.price)
-                    : item.price,
-              }
-            : item
-        ),
-      }));
+      setData((current) => {
+        const before = current.menuItems.find((item) => item.id === itemId);
+        const priceChanged =
+          before &&
+          patch.price !== undefined &&
+          Math.round(patch.price) !== before.price;
+        const audit: PriceChange | null = priceChanged
+          ? {
+              id: makeId('price'),
+              menuItemId: itemId,
+              itemName: patch.name?.trim() ?? before!.name,
+              oldPrice: before!.price,
+              newPrice: Math.round(patch.price!),
+              changedAt: new Date().toISOString(),
+            }
+          : null;
+        return {
+          ...current,
+          menuItems: current.menuItems.map((item) =>
+            item.id === itemId
+              ? {
+                  ...item,
+                  ...patch,
+                  name: patch.name?.trim() ?? item.name,
+                  price:
+                    patch.price !== undefined
+                      ? Math.round(patch.price)
+                      : item.price,
+                }
+              : item
+          ),
+          ...(audit
+            ? { priceHistory: [audit, ...(current.priceHistory ?? [])] }
+            : {}),
+        };
+      });
     },
     [data.menuItems]
   );

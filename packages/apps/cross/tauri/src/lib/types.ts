@@ -192,6 +192,7 @@ export interface Shift {
   openingCash: number;
   closingCash?: number;
   cashCounts?: { denomination: number; count: number }[];
+  handoverNote?: string;
   status: 'open' | 'closed';
 }
 
@@ -259,6 +260,16 @@ export interface TimeClockEntry {
   clockOutAt?: string;
 }
 
+export interface PriceChange {
+  id: string;
+  menuItemId: string;
+  itemName: string;
+  oldPrice: number;
+  newPrice: number;
+  changedAt: string;
+  staffId?: string;
+}
+
 export interface DeliveryZone {
   id: string;
   name: string;
@@ -276,6 +287,7 @@ export interface RestaurantProfile {
   receiptFooter?: string;
   blindClose?: boolean;
   deliveryZones?: DeliveryZone[];
+  discountApprovalThreshold?: number;
 }
 
 export interface GiftCard {
@@ -318,6 +330,7 @@ export interface WorkspaceData {
   cashEvents?: CashEvent[];
   tabSettlements?: TabSettlement[];
   giftCards?: GiftCard[];
+  priceHistory?: PriceChange[];
   waitlist?: WaitlistEntry[];
 }
 

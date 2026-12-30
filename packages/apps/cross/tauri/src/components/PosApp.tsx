@@ -556,6 +556,7 @@ export default function PosApp() {
   const [cashier, setCashier] = useState('');
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
+  const [handoverNote, setHandoverNote] = useState('');
   const [showDenomCount, setShowDenomCount] = useState(false);
   const [denomCounts, setDenomCounts] = useState<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2083,18 +2084,27 @@ const activeTicketCount = data.orders.reduce(
                     selectedOrder.lines.length === 0 ||
                     totals.paid < totals.total
                   }
-                  onClick={() =>
-                    run(() => {
-                      pos.closeOrder(
-                        selectedOrder.id,
-                        Number(discountInput) || 0
-                      );
-                      setReceiptOrderId(selectedOrder.id);
-                      setSelectedOrderId('');
-                      setDiscountInput('0');
-                      setPaymentAmount('');
-                    }, 'Order completed and inventory consumed.')
-                  }>
+                  onClick={() => {
+                    const discount = Number(discountInput) || 0;
+                    const threshold =
+                      data.restaurant.discountApprovalThreshold ?? 0;
+                    const execute = () =>
+                      run(() => {
+                        pos.closeOrder(
+                          selectedOrder.id,
+                          Number(discountInput) || 0
+                        );
+                        setReceiptOrderId(selectedOrder.id);
+                        setSelectedOrderId('');
+                        setDiscountInput('0');
+                        setPaymentAmount('');
+                      }, 'Order completed and inventory consumed.');
+                    if (threshold > 0 && discount > threshold) {
+                      requireManager(execute);
+                    } else {
+                      execute();
+                    }
+                  }}>
                   <PiReceipt /> Pay & close
                 </button>
                 <button
@@ -6860,6 +6870,50 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Menu price changes</h2>
+            {(() => {
+              const history = (data.priceHistory ?? []).slice(0, 10);
+              if (history.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No price changes recorded yet — edits in the menu manager
+                    are audited here.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 space-y-1">
+                  {history.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-2 text-sm">
+                      <span>
+                        {entry.itemName}{' '}
+                        <span className="text-base-content/40 text-xs">
+                          {formatTime(entry.changedAt)}
+                        </span>
+                      </span>
+                      <span className="font-mono text-xs">
+                        <span className="text-base-content/40 line-through">
+                          {formatVnd(entry.oldPrice)}
+                        </span>{' '}
+                        →{' '}
+                        <span
+                          className={
+                            entry.newPrice > entry.oldPrice
+                              ? 'text-error font-bold'
+                              : 'text-success font-bold'
+                          }>
+                          {formatVnd(entry.newPrice)}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Refunds by reason</h2>
             {(() => {
               const rows = refundsByReason(data.orders);
@@ -7435,6 +7489,11 @@ const activeTicketCount = data.orders.reduce(
                         <div className="text-base-content/45 text-xs">
                           {shift.cashier} · {formatTime(shift.openedAt)}
                         </div>
+                        {shift.handoverNote ? (
+                          <div className="mt-1 text-xs italic">
+                            → {shift.handoverNote}
+                          </div>
+                        ) : null}
                       </div>
                       <button
                         className="btn btn-outline btn-xs"
@@ -7603,12 +7662,14 @@ const activeTicketCount = data.orders.reduce(
                     pos.closeShift(
                       currentShift.id,
                       Number(closingCash),
-                      entries.length > 0 ? entries : undefined
+                      entries.length > 0 ? entries : undefined,
+                      handoverNote
                     ),
                   'Shift closed.'
                 );
                 setDenomCounts({});
                 setShowDenomCount(false);
+                setHandoverNote('');
               }}>
               <input
                 className="input input-bordered input-sm sm:col-span-2"
@@ -7617,6 +7678,13 @@ const activeTicketCount = data.orders.reduce(
                 placeholder="Counted closing cash"
                 value={closingCash}
                 onChange={(event) => setClosingCash(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm sm:col-span-3"
+                placeholder="Handover note for the next shift (optional)"
+                aria-label="Handover note"
+                value={handoverNote}
+                onChange={(event) => setHandoverNote(event.target.value)}
               />
               <button
                 className="btn btn-outline btn-sm"
@@ -7702,6 +7770,8 @@ const activeTicketCount = data.orders.reduce(
                       form.get('receiptFooter') ?? ''
                     ).trim(),
                     blindClose: form.get('blindClose') === 'on',
+                    discountApprovalThreshold:
+                      Number(form.get('discountApprovalThreshold')) || 0,
                   }),
                 'Profile updated.'
               );
@@ -7744,6 +7814,20 @@ const activeTicketCount = data.orders.reduce(
                 placeholder="Thank you — see you again!"
                 defaultValue={data.restaurant.receiptFooter ?? ''}
                 key={`footer-${data.restaurant.receiptFooter ?? ''}`}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-base-content/50">
+                Discount approval threshold (đ — 0 disables)
+              </span>
+              <input
+                className="input input-bordered input-sm mt-1 w-full text-right font-mono"
+                name="discountApprovalThreshold"
+                type="number"
+                min="0"
+                step="1000"
+                defaultValue={data.restaurant.discountApprovalThreshold ?? 0}
+                key={`thresh-${data.restaurant.discountApprovalThreshold ?? 0}`}
               />
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
