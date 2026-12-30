@@ -96,11 +96,14 @@ export interface PosState {
   toggleStaff: (staffId: string) => void;
   createPromotion: (input: {
     name: string;
-    kind: 'percent' | 'amount';
+    kind: 'percent' | 'amount' | 'bxgy';
     value: number;
     channel?: OrderChannel;
     availableFrom?: string;
     availableTo?: string;
+    targetSku?: string;
+    buyQuantity?: number;
+    getQuantity?: number;
   }) => string;
   togglePromotion: (promotionId: string) => void;
   cancelOrder: (orderId: string, reason?: string) => void;
@@ -385,6 +388,7 @@ export function usePos(): PosState {
       const line = {
         id: makeId('line'),
         menuItemId,
+        sku: item.sku,
         name: item.name,
         station: item.station,
         quantity,
@@ -702,14 +706,34 @@ export function usePos(): PosState {
   const createPromotion = useCallback(
     (input: {
       name: string;
-      kind: 'percent' | 'amount';
+      kind: 'percent' | 'amount' | 'bxgy';
       value: number;
       channel?: OrderChannel;
       availableFrom?: string;
       availableTo?: string;
+      targetSku?: string;
+      buyQuantity?: number;
+      getQuantity?: number;
     }) => {
       if (!input.name.trim()) throw new Error('Promotion name is required.');
-      if (!Number.isFinite(input.value) || input.value <= 0) {
+      if (input.kind === 'bxgy') {
+        if (!input.targetSku?.trim()) {
+          throw new Error('Buy-X-get-Y promotions need a target item.');
+        }
+        if (
+          !data.menuItems.some(
+            (item) => item.sku === input.targetSku!.trim().toUpperCase()
+          )
+        ) {
+          throw new Error(`Unknown item SKU ${input.targetSku}.`);
+        }
+        if (!input.buyQuantity || input.buyQuantity <= 0) {
+          throw new Error('Buy quantity must be positive.');
+        }
+        if (!input.getQuantity || input.getQuantity <= 0) {
+          throw new Error('Free quantity must be positive.');
+        }
+      } else if (!Number.isFinite(input.value) || input.value <= 0) {
         throw new Error('Promotion value must be positive.');
       }
       if (input.kind === 'percent' && input.value > 100) {
@@ -729,6 +753,12 @@ export function usePos(): PosState {
         active: true,
         availableFrom: input.availableFrom || undefined,
         availableTo: input.availableTo || undefined,
+        targetSku:
+          input.kind === 'bxgy'
+            ? input.targetSku!.trim().toUpperCase()
+            : undefined,
+        buyQuantity: input.kind === 'bxgy' ? input.buyQuantity : undefined,
+        getQuantity: input.kind === 'bxgy' ? input.getQuantity : undefined,
       };
       setData((current) => ({
         ...current,
@@ -736,7 +766,7 @@ export function usePos(): PosState {
       }));
       return promotion.id;
     },
-    []
+    [data.menuItems]
   );
 
   const togglePromotion = useCallback((promotionId: string) => {
@@ -1436,6 +1466,7 @@ export function usePos(): PosState {
         lines: lines.map(({ item, quantity, note }) => ({
           id: makeId('line'),
           menuItemId: item.id,
+          sku: item.sku,
           name: item.name,
           quantity,
           unitPrice: item.price,

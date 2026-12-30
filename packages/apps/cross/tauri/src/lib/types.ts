@@ -80,6 +80,7 @@ export interface SelectedModifier {
 export interface OrderLine {
   id: string;
   menuItemId: string;
+  sku?: string;
   name: string;
   station: KitchenStation;
   quantity: number;
@@ -237,12 +238,15 @@ export interface WorkspaceData {
 export interface Promotion {
   id: string;
   name: string;
-  kind: 'percent' | 'amount';
+  kind: 'percent' | 'amount' | 'bxgy';
   value: number;
   channel?: OrderChannel;
   active: boolean;
   availableFrom?: string;
   availableTo?: string;
+  targetSku?: string;
+  buyQuantity?: number;
+  getQuantity?: number;
 }
 
 export interface AppliedPromotion {

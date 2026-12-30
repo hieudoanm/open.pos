@@ -1006,3 +1006,58 @@ describe('void reasons', () => {
     expect(order.lines[0].cancelReason).toBe('entered by mistake');
   });
 });
+
+describe('bxgy promotion management', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('validates target sku and quantities', async () => {
+    const { result } = await setup();
+    expect(() =>
+      result.current.createPromotion({
+        name: 'B',
+        kind: 'bxgy',
+        value: 0,
+        buyQuantity: 2,
+        getQuantity: 1,
+      })
+    ).toThrow('target item');
+    expect(() =>
+      result.current.createPromotion({
+        name: 'B',
+        kind: 'bxgy',
+        value: 0,
+        targetSku: 'NOPE',
+        buyQuantity: 2,
+        getQuantity: 1,
+      })
+    ).toThrow('NOPE');
+    expect(() =>
+      result.current.createPromotion({
+        name: 'B',
+        kind: 'bxgy',
+        value: 0,
+        targetSku: 'DS-001',
+        buyQuantity: 0,
+        getQuantity: 1,
+      })
+    ).toThrow('Buy quantity');
+    let id = '';
+    act(() => {
+      id = result.current.createPromotion({
+        name: 'Dessert deal',
+        kind: 'bxgy',
+        value: 0,
+        targetSku: 'ds-001',
+        buyQuantity: 2,
+        getQuantity: 1,
+      });
+    });
+    const promo = result.current.data.promotions?.find(
+      (candidate) => candidate.id === id
+    );
+    expect(promo?.targetSku).toBe('DS-001');
+    expect(promo?.buyQuantity).toBe(2);
+  });
+});

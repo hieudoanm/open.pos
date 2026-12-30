@@ -55,6 +55,11 @@ import {
   topMenuItems,
 } from '@/lib/pos';
 import { usePos } from '@/lib/usePos';
+import {
+  decryptWorkspaceJson,
+  encryptWorkspaceJson,
+  isEncryptedWorkspace,
+} from '@/lib/crypto';
 import type {
   KitchenStation,
   StaffRole,
@@ -334,11 +339,14 @@ export default function PosApp() {
   const [menuRecipeQuantity, setMenuRecipeQuantity] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
-  const [promoKind, setPromoKind] = useState<'percent' | 'amount'>('percent');
+  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy'>('percent');
   const [promoValue, setPromoValue] = useState('');
   const [promoChannel, setPromoChannel] = useState<OrderChannel | ''>('');
   const [promoFrom, setPromoFrom] = useState('');
   const [promoTo, setPromoTo] = useState('');
+  const [promoTargetSku, setPromoTargetSku] = useState('');
+  const [promoBuyQty, setPromoBuyQty] = useState('2');
+  const [promoGetQty, setPromoGetQty] = useState('1');
   const [modGroupName, setModGroupName] = useState('');
   const [modMin, setModMin] = useState('0');
   const [modMax, setModMax] = useState('1');
@@ -405,6 +413,11 @@ export default function PosApp() {
   const [staffName, setStaffName] = useState('');
   const [staffRole, setStaffRole] = useState<StaffRole>('server');
   const [staffPin, setStaffPin] = useState('');
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [pendingEncryptedImport, setPendingEncryptedImport] = useState<
+    string | null
+  >(null);
+  const [decryptPassphrase, setDecryptPassphrase] = useState('');
   const [cashier, setCashier] = useState('');
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
@@ -432,6 +445,18 @@ export default function PosApp() {
   const customizingItem = data.menuItems.find(
     (item) => item.id === customizingItemId
   );
+  const operatorMember = data.staff?.find((member) => member.id === operatorId);
+  const canManage = operatorMember?.role === 'manager';
+  const requireManager = (action: () => void) => {
+    if (canManage) {
+      action();
+    } else {
+      setNotice({
+        kind: 'error',
+        text: 'Requires a manager — sign in with a manager PIN.',
+      });
+    }
+  };
 
   const run = (action: () => void, success?: string) => {
     try {
@@ -489,9 +514,42 @@ export default function PosApp() {
     const file = event.target.files?.[0];
     if (!file) return;
     void file.text().then((json) => {
-      run(() => pos.importWorkspace(json), 'Workspace imported.');
+      if (isEncryptedWorkspace(json)) {
+        setDecryptPassphrase('');
+        setPendingEncryptedImport(json);
+      } else {
+        run(() => pos.importWorkspace(json), 'Workspace imported.');
+      }
       event.target.value = '';
     });
+  };
+
+  const exportEncrypted = () => {
+    if (!backupPassphrase) {
+      setNotice({
+        kind: 'error',
+        text: 'Enter a passphrase before exporting an encrypted backup.',
+      });
+      return;
+    }
+    void encryptWorkspaceJson(pos.exportWorkspace(), backupPassphrase)
+      .then((payload) => {
+        const blob = new Blob([payload], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `open-pos-backup-encrypted-${new Date().toISOString().slice(0, 10)}.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        setBackupPassphrase('');
+        setNotice({
+          kind: 'success',
+          text: 'Encrypted backup downloaded. Keep the passphrase safe.',
+        });
+      })
+      .catch(() =>
+        setNotice({ kind: 'error', text: 'Encryption failed.' })
+      );
   };
 
   const toggleCustomModifier = (group: ModifierGroup, optionId: string) => {
@@ -968,15 +1026,17 @@ export default function PosApp() {
                           line.status !== 'queued' && line.status !== 'sent'
                         }
                         aria-label={`Void ${line.name}`}
-                        onClick={() => {
-                          setVoidTarget({
-                            kind: 'line',
-                            orderId: selectedOrder.id,
-                            lineId: line.id,
-                            label: line.name,
-                          });
-                          setVoidReason('');
-                        }}>
+                        onClick={() =>
+                          requireManager(() => {
+                            setVoidTarget({
+                              kind: 'line',
+                              orderId: selectedOrder.id,
+                              lineId: line.id,
+                              label: line.name,
+                            });
+                            setVoidReason('');
+                          })
+                        }>
                         <PiTrash />
                       </button>
                     </div>
@@ -1231,14 +1291,16 @@ export default function PosApp() {
                 </button>
                 <button
                   className="btn btn-ghost btn-sm text-error"
-                  onClick={() => {
-                    setVoidTarget({
-                      kind: 'order',
-                      orderId: selectedOrder.id,
-                      label: selectedOrder.number,
-                    });
-                    setVoidReason('');
-                  }}>
+                  onClick={() =>
+                    requireManager(() => {
+                      setVoidTarget({
+                        kind: 'order',
+                        orderId: selectedOrder.id,
+                        label: selectedOrder.number,
+                      });
+                      setVoidReason('');
+                    })
+                  }>
                   Cancel order
                 </button>
                 <button
@@ -1626,10 +1688,13 @@ export default function PosApp() {
                   pos.createPromotion({
                     name: promoName,
                     kind: promoKind,
-                    value: Number(promoValue),
+                    value: Number(promoValue) || 0,
                     channel: promoChannel || undefined,
                     availableFrom: promoFrom || undefined,
                     availableTo: promoTo || undefined,
+                    targetSku: promoTargetSku || undefined,
+                    buyQuantity: Number(promoBuyQty) || 0,
+                    getQuantity: Number(promoGetQty) || 0,
                   });
                   setPromoName('');
                   setPromoValue('');
@@ -1650,10 +1715,11 @@ export default function PosApp() {
                   value={promoKind}
                   aria-label="Promotion kind"
                   onChange={(event) =>
-                    setPromoKind(event.target.value as 'percent' | 'amount')
+                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy')
                   }>
                   <option value="percent">Percent (%)</option>
                   <option value="amount">Amount (₫)</option>
+                  <option value="bxgy">Buy X get Y free</option>
                 </select>
                 <input
                   className="input input-bordered input-sm"
@@ -1662,9 +1728,54 @@ export default function PosApp() {
                   placeholder={promoKind === 'percent' ? '15' : '20000'}
                   value={promoValue}
                   aria-label="Promotion value"
+                  disabled={promoKind === 'bxgy'}
                   onChange={(event) => setPromoValue(event.target.value)}
                 />
               </div>
+              {promoKind === 'bxgy' ? (
+                <>
+                  <select
+                    className="select select-bordered select-sm w-full"
+                    value={promoTargetSku}
+                    aria-label="Promotion target item"
+                    onChange={(event) => setPromoTargetSku(event.target.value)}>
+                    <option value="">Target item…</option>
+                    {data.menuItems.map((item) => (
+                      <option key={item.id} value={item.sku}>
+                        {item.name} ({item.sku})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="form-control">
+                      <span className="label-text mb-1 text-xs font-bold">
+                        Buy quantity
+                      </span>
+                      <input
+                        className="input input-bordered input-sm"
+                        type="number"
+                        min="1"
+                        value={promoBuyQty}
+                        aria-label="Buy quantity"
+                        onChange={(event) => setPromoBuyQty(event.target.value)}
+                      />
+                    </label>
+                    <label className="form-control">
+                      <span className="label-text mb-1 text-xs font-bold">
+                        Free quantity
+                      </span>
+                      <input
+                        className="input input-bordered input-sm"
+                        type="number"
+                        min="1"
+                        value={promoGetQty}
+                        aria-label="Free quantity"
+                        onChange={(event) => setPromoGetQty(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                </>
+              ) : null}
               <select
                 className="select select-bordered select-sm w-full"
                 value={promoChannel}
@@ -1715,7 +1826,9 @@ export default function PosApp() {
                     <p className="text-base-content/45 text-xs">
                       {promotion.kind === 'percent'
                         ? `${promotion.value}%`
-                        : formatVnd(promotion.value)}
+                        : promotion.kind === 'amount'
+                          ? formatVnd(promotion.value)
+                          : `buy ${promotion.buyQuantity} get ${promotion.getQuantity} free · ${promotion.targetSku}`}
                       {' · '}
                       {promotion.channel
                         ? CHANNEL_LABELS[promotion.channel]
@@ -3469,16 +3582,44 @@ export default function PosApp() {
             </button>
             <button
               className="btn btn-outline btn-sm"
-              onClick={() => fileInputRef.current?.click()}>
+              onClick={() =>
+                requireManager(() => fileInputRef.current?.click())
+              }>
               <PiUploadSimple /> Import JSON
             </button>
             <button
               className="btn btn-error btn-outline btn-sm"
               onClick={() =>
-                run(() => pos.resetWorkspace(), 'Demo workspace reset.')
+                requireManager(() =>
+                  run(() => pos.resetWorkspace(), 'Demo workspace reset.')
+                )
               }>
               <PiArrowCounterClockwise /> Reset demo
             </button>
+          </div>
+          <div className="border-base-300 mt-4 border-t pt-4">
+            <p className="text-base-content/55 text-sm font-bold">
+              Encrypted backup
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                className="input input-bordered input-sm w-48 font-mono"
+                type="password"
+                placeholder="Passphrase"
+                aria-label="Backup passphrase"
+                value={backupPassphrase}
+                onChange={(event) => setBackupPassphrase(event.target.value)}
+              />
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={exportEncrypted}>
+                <PiLockKey /> Export encrypted
+              </button>
+            </div>
+            <p className="text-base-content/45 mt-2 text-xs">
+              AES-GCM encryption with a PBKDF2-derived key. Encrypted backups
+              are detected automatically on import and ask for the passphrase.
+            </p>
           </div>
           <div className="alert alert-warning mt-5 text-sm">
             <PiWarningCircle />
@@ -4028,6 +4169,63 @@ export default function PosApp() {
                 onClick={addCustomizedLine}>
                 Add to check
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {pendingEncryptedImport ? (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <button
+            className="absolute inset-0 bg-black/35"
+            aria-label="Close decrypt dialog"
+            onClick={() => setPendingEncryptedImport(null)}
+          />
+          <div className="card bg-base-100 border-base-300 relative w-full max-w-sm border shadow-2xl">
+            <div className="card-body">
+              <h2 className="text-lg font-black">Encrypted backup</h2>
+              <p className="text-base-content/50 text-sm">
+                Enter the passphrase used when this backup was exported.
+              </p>
+              <input
+                className="input input-bordered input-sm mt-3 w-full font-mono"
+                type="password"
+                placeholder="Passphrase"
+                aria-label="Decrypt passphrase"
+                value={decryptPassphrase}
+                onChange={(event) => setDecryptPassphrase(event.target.value)}
+              />
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPendingEncryptedImport(null)}>
+                  Cancel
+                </button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={!decryptPassphrase}
+                  onClick={() => {
+                    const payload = pendingEncryptedImport;
+                    const passphrase = decryptPassphrase;
+                    void decryptWorkspaceJson(payload, passphrase)
+                      .then((json) => {
+                        run(() => {
+                          pos.importWorkspace(json);
+                          setPendingEncryptedImport(null);
+                        }, 'Encrypted backup imported.');
+                      })
+                      .catch((error: unknown) =>
+                        setNotice({
+                          kind: 'error',
+                          text:
+                            error instanceof Error
+                              ? error.message
+                              : 'Decryption failed.',
+                        })
+                      );
+                  }}>
+                  Decrypt & import
+                </button>
+              </div>
             </div>
           </div>
         </div>

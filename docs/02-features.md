@@ -15,8 +15,8 @@
 - Payments: progressive mixed tenders, split-bill quick actions, partial
   payment recording, change due and printable receipt preview
 - Discounts: order-level amounts, per-line discounts with VAT-aware
-  allocation, and automatic promotions (percent/amount, channel- and
-  time-scoped) recorded on the check at close
+  allocation, and automatic promotions (percent/amount/buy-X-get-Y,
+  channel- and time-scoped) recorded on the check at close
 - Resilience: skeleton loading, consistent empty states, render error
   boundary and corrupted-workspace recovery without data overwrite
 - Menu administration: item creation with SKU validation, price edits,
@@ -36,12 +36,16 @@
   in the check and order history audit trail
 - Register: category browsing, availability filtering and instant name/SKU
   search
+- Access control: manager-only gating for voids, workspace import and demo
+  reset, enforced through operator sign-in
+- Backups: passphrase-encrypted workspace export (AES-GCM, PBKDF2) with
+  automatic detection and decrypt-on-import
 - Settings: restaurant profile, per-channel service charge configuration,
   JSON export/import and demo reset
 
 ## Near-term candidates
 
-- promotion rules beyond percent/amount (buy-X-get-Y, bundle pricing)
+- promotion rules beyond bxgy (bundle pricing, second-cheapest-free)
 - ingredient internal transfer workflows
 - automated online-order adapters (GrabFood/ShopeeFood/webhook endpoints)
 - hardware abstraction for receipt printers and cash drawers

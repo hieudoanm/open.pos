@@ -44,11 +44,14 @@
 17. ~~void/cancellation reason audit~~ (done)
 18. ~~register menu search~~ (done)
 
+19. ~~buy-X-get-Y promotions~~ (done: per-SKU groups, cheapest unit free)
+20. ~~role-based permission gating~~ (done: manager-only voids/import/reset)
+21. ~~encrypted backups~~ (done: AES-GCM + PBKDF2 passphrase export/import)
+
 ## Next vertical slices
 
-1. advanced promotion rules (buy-X-get-Y, bundles, time-based pricing)
+1. advanced promotion rules (bundles, second-cheapest-free)
 2. ingredient internal transfer and supplier receipt workflows
-3. role-based permission gating for manager-only actions
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
 5. hardware integration (receipt printers, cash drawers, kitchen buzzers)

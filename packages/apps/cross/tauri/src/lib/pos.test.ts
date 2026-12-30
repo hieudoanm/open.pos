@@ -541,3 +541,90 @@ describe('promotion engine', () => {
     ).toBe(false);
   });
 });
+
+describe('buy-x-get-y promotions', () => {
+  it('discounts the cheapest unit for each complete group', () => {
+    const data = createSeedWorkspace();
+    const flan = data.menuItems.find((item) => item.sku === 'DS-001')!;
+    const order = {
+      ...data.orders.find(
+        (candidate) =>
+          candidate.status !== 'completed' && candidate.status !== 'cancelled'
+      )!,
+      lines: [
+        {
+          id: 'l1',
+          menuItemId: flan.id,
+          sku: flan.sku,
+          name: flan.name,
+          station: flan.station,
+          quantity: 3,
+          unitPrice: flan.price,
+          vatRate: flan.vatRate,
+          modifiers: [],
+          note: '',
+          status: 'served' as const,
+        },
+      ],
+      discountAmount: 0,
+    };
+    const bxgy = {
+      id: 'pb',
+      name: 'Buy 2 get 1 free',
+      kind: 'bxgy' as const,
+      value: 0,
+      active: true,
+      targetSku: 'DS-001',
+      buyQuantity: 2,
+      getQuantity: 1,
+    };
+    const totals = calculateOrderTotals(order, [bxgy]);
+    expect(totals.appliedPromotions.length).toBe(1);
+    expect(totals.promotionDiscount).toBe(flan.price);
+  });
+
+  it('grants nothing for incomplete groups and ignores other skus', () => {
+    const data = createSeedWorkspace();
+    const flan = data.menuItems.find((item) => item.sku === 'DS-001')!;
+    const line = {
+      id: 'l1',
+      menuItemId: flan.id,
+      sku: flan.sku,
+      name: flan.name,
+      station: flan.station,
+      quantity: 2,
+      unitPrice: flan.price,
+      vatRate: flan.vatRate,
+      modifiers: [],
+      note: '',
+      status: 'served' as const,
+    };
+    const order = {
+      ...data.orders.find(
+        (candidate) =>
+          candidate.status !== 'completed' && candidate.status !== 'cancelled'
+      )!,
+      lines: [line],
+      discountAmount: 0,
+    };
+    const bxgy = {
+      id: 'pb',
+      name: 'Buy 2 get 1',
+      kind: 'bxgy' as const,
+      value: 0,
+      active: true,
+      targetSku: 'DS-001',
+      buyQuantity: 2,
+      getQuantity: 1,
+    };
+    expect(calculateOrderTotals(order, [bxgy]).promotionDiscount).toBe(0);
+    expect(
+      calculateOrderTotals(order, [{ ...bxgy, targetSku: 'CF-001' }])
+        .promotionDiscount
+    ).toBe(0);
+    expect(
+      calculateOrderTotals(order, [{ ...bxgy, buyQuantity: 0 }])
+        .promotionDiscount
+    ).toBe(0);
+  });
+});

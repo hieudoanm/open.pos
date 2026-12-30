@@ -69,10 +69,32 @@ export function calculateOrderTotals(
             [];
           for (const promotion of promotions) {
             if (base <= 0) break;
-            const raw =
-              promotion.kind === 'percent'
-                ? Math.round((base * promotion.value) / 100)
-                : Math.round(promotion.value);
+            let raw: number;
+            if (promotion.kind === 'percent') {
+              raw = Math.round((base * promotion.value) / 100);
+            } else if (promotion.kind === 'amount') {
+              raw = Math.round(promotion.value);
+            } else {
+              const target = promotion.targetSku?.toUpperCase();
+              const buy = promotion.buyQuantity ?? 0;
+              const get = promotion.getQuantity ?? 0;
+              if (!target || buy <= 0 || get <= 0) continue;
+              const matching = activeLines.filter((line) => {
+                const sku = line.sku ?? '';
+                return sku.toUpperCase() === target;
+              });
+              const quantity = matching.reduce(
+                (sum, line) => sum + line.quantity,
+                0
+              );
+              const freeUnits =
+                Math.floor(quantity / (buy + get)) * get;
+              if (freeUnits === 0 || matching.length === 0) continue;
+              const cheapest = Math.min(
+                ...matching.map((line) => line.unitPrice)
+              );
+              raw = freeUnits * cheapest;
+            }
             const amount = Math.min(Math.max(0, raw), base);
             if (amount > 0) {
               computed.push({
