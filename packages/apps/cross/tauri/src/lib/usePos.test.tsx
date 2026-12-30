@@ -2549,3 +2549,107 @@ describe('reservation no-shows', () => {
     ).toThrow(/booked/);
   });
 });
+
+describe('waste reasons', () => {
+  it('records the reason on waste movements', async () => {
+    const { result } = await setup();
+    const ingredient = result.current.data.ingredients[0];
+    act(() => {
+      result.current.recordWaste(ingredient.id, 5, 'dropped', 'prepError');
+    });
+    const movement = result.current.data.stockMovements.find(
+      (entry) => entry.type === 'waste' && entry.note === 'dropped'
+    );
+    expect(movement?.reason).toBe('prepError');
+  });
+});
+
+describe('preferred suppliers and auto-drafted POs', () => {
+  it('links an ingredient to a supplier', async () => {
+    const { result } = await setup();
+    const supplier = result.current.data.suppliers?.[0];
+    if (!supplier) return;
+    const ingredient = result.current.data.ingredients[0];
+    act(() => {
+      result.current.updateIngredient(ingredient.id, {
+        supplierId: supplier.id,
+      });
+    });
+    expect(
+      result.current.data.ingredients.find((item) => item.id === ingredient.id)
+        ?.supplierId
+    ).toBe(supplier.id);
+  });
+
+  it('rejects unknown supplier links', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.updateIngredient(
+          result.current.data.ingredients[0].id,
+          { supplierId: 'nope' }
+        );
+      })
+    ).toThrow(/Supplier not found/);
+  });
+
+  it('auto-drafts POs grouped per supplier for low stock', async () => {
+    const { result } = await setup();
+    const suppliers = result.current.data.suppliers ?? [];
+    if (suppliers.length < 2) return;
+    const [first, second] = result.current.data.ingredients;
+    // force both ingredients low and link to different suppliers
+    act(() => {
+      result.current.recordWaste(first.id, first.onHand, 'drain', 'other');
+    });
+    act(() => {
+      result.current.recordWaste(second.id, second.onHand, 'drain', 'other');
+    });
+    act(() => {
+      result.current.updateIngredient(first.id, {
+        supplierId: suppliers[0].id,
+      });
+      result.current.updateIngredient(second.id, {
+        supplierId: suppliers[1].id,
+      });
+    });
+    const before = (result.current.data.purchaseOrders ?? []).length;
+    let created = 0;
+    act(() => {
+      created = result.current.draftLowStockPos();
+    });
+    expect(created).toBe(2);
+    const after = result.current.data.purchaseOrders ?? [];
+    expect(after.length).toBe(before + 2);
+    const drafts = after.filter((po) => po.note === 'Auto-drafted from low stock');
+    expect(drafts.length).toBeGreaterThanOrEqual(2);
+    const supplierIds = new Set(drafts.map((po) => po.supplierId));
+    expect(supplierIds.size).toBe(2);
+    for (const po of drafts.slice(0, 2)) {
+      expect(po.status).toBe('draft');
+      expect(po.lines.length).toBeGreaterThan(0);
+      for (const line of po.lines) {
+        expect(line.quantity).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('rejects auto-drafting when nothing is linked', async () => {
+    const { result } = await setup();
+    // no ingredients have supplierId in seed (or clear them)
+    for (const ingredient of result.current.data.ingredients) {
+      if (ingredient.supplierId) {
+        act(() => {
+          result.current.updateIngredient(ingredient.id, {
+            supplierId: undefined,
+          });
+        });
+      }
+    }
+    expect(() =>
+      act(() => {
+        result.current.draftLowStockPos();
+      })
+    ).toThrow();
+  });
+});

@@ -1620,3 +1620,57 @@ export function customerSegments(
     })
     .sort((a, b) => b.spend - a.spend);
 }
+
+export interface SalesHourRow {
+  hour: number;
+  orders: number;
+  netSales: number;
+}
+
+export function salesByHour(orders: Order[]): SalesHourRow[] {
+  const buckets = new Map<number, { orders: number; netSales: number }>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    const stamp = order.closedAt ?? order.openedAt;
+    const hour = new Date(stamp).getHours();
+    if (!Number.isFinite(hour)) continue;
+    const bucket = buckets.get(hour) ?? { orders: 0, netSales: 0 };
+    bucket.orders += 1;
+    bucket.netSales += calculateOrderTotals(order).total;
+    buckets.set(hour, bucket);
+  }
+  return Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    orders: buckets.get(hour)?.orders ?? 0,
+    netSales: buckets.get(hour)?.netSales ?? 0,
+  }));
+}
+
+export interface WasteReasonRow {
+  reason: string;
+  movements: number;
+  quantity: number;
+  cost: number;
+}
+
+export function wasteByReason(data: WorkspaceData): WasteReasonRow[] {
+  const rows = new Map<string, WasteReasonRow>();
+  for (const movement of data.stockMovements) {
+    if (movement.type !== 'waste') continue;
+    const ingredient = data.ingredients.find(
+      (candidate) => candidate.id === movement.ingredientId
+    );
+    const reason = movement.reason?.trim() || 'Uncategorized';
+    const row = rows.get(reason) ?? {
+      reason,
+      movements: 0,
+      quantity: 0,
+      cost: 0,
+    };
+    row.movements += 1;
+    row.quantity += movement.quantity;
+    row.cost += movement.quantity * (ingredient?.unitCost ?? 0);
+    rows.set(reason, row);
+  }
+  return [...rows.values()].sort((a, b) => b.cost - a.cost);
+}

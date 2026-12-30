@@ -39,6 +39,8 @@ import {
   expiryValueReport,
   customerSegments,
   marketBasket,
+  salesByHour,
+  wasteByReason,
   menuEngineering,
   prepTargetPerformance,
   staffPerformance,
@@ -471,6 +473,7 @@ export default function PosApp() {
   );
   const [wasteQuantity, setWasteQuantity] = useState('');
   const [wasteNote, setWasteNote] = useState('');
+  const [wasteReason, setWasteReason] = useState('spoilage');
   const [countIngredientId, setCountIngredientId] = useState(
     data.ingredients[0]?.id ?? ''
   );
@@ -3708,6 +3711,7 @@ const activeTicketCount = data.orders.reduce(
                   <th className="text-right">Reorder</th>
                   <th className="text-right">Unit cost</th>
                   <th>Expiry</th>
+                  <th>Supplier</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -3750,6 +3754,30 @@ const activeTicketCount = data.orders.reduce(
                         }
                         return null;
                       })()}
+                    </td>
+                    <td>
+                      <select
+                        className="select select-bordered select-xs w-28"
+                        aria-label={`${item.name} preferred supplier`}
+                        value={item.supplierId ?? ''}
+                        onChange={(event) =>
+                          run(
+                            () =>
+                              pos.updateIngredient(item.id, {
+                                supplierId: event.target.value || undefined,
+                              }),
+                            'Supplier link updated.'
+                          )
+                        }>
+                        <option value="">—</option>
+                        {(data.suppliers ?? [])
+                          .filter((supplier) => supplier.active)
+                          .map((supplier) => (
+                            <option key={supplier.id} value={supplier.id}>
+                              {supplier.name}
+                            </option>
+                          ))}
+                      </select>
                     </td>
                     <td>
                       {item.onHand <= item.reorderPoint ? (
@@ -3827,7 +3855,8 @@ const activeTicketCount = data.orders.reduce(
                   pos.recordWaste(
                     wasteIngredientId,
                     Number(wasteQuantity),
-                    wasteNote
+                    wasteNote,
+                    wasteReason
                   );
                   setWasteQuantity('');
                   setWasteNote('');
@@ -3851,9 +3880,21 @@ const activeTicketCount = data.orders.reduce(
                 value={wasteQuantity}
                 onChange={(event) => setWasteQuantity(event.target.value)}
               />
+              <select
+                className="select select-bordered select-sm w-full"
+                aria-label="Waste reason"
+                value={wasteReason}
+                onChange={(event) => setWasteReason(event.target.value)}>
+                <option value="spoilage">Spoilage</option>
+                <option value="prepError">Prep error</option>
+                <option value="overproduction">Overproduction</option>
+                <option value="customerReturn">Customer return</option>
+                <option value="contamination">Contamination</option>
+                <option value="other">Other</option>
+              </select>
               <input
                 className="input input-bordered input-sm w-full"
-                placeholder="Reason (spoilage, spill, over-production)"
+                placeholder="Note (optional detail)"
                 value={wasteNote}
                 onChange={(event) => setWasteNote(event.target.value)}
               />
@@ -4720,6 +4761,29 @@ const activeTicketCount = data.orders.reduce(
           <Card>
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-black">New purchase order</h2>
+              <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="btn btn-primary btn-xs mr-1"
+                onClick={() => {
+                  try {
+                    const count = pos.draftLowStockPos();
+                    setNotice({
+                      kind: 'success',
+                      text: `Created ${count} draft purchase order(s) grouped by supplier.`,
+                    });
+                  } catch (error) {
+                    setNotice({
+                      kind: 'error',
+                      text:
+                        error instanceof Error
+                          ? error.message
+                          : 'Operation failed.',
+                    });
+                  }
+                }}>
+                Auto-draft POs
+              </button>
               <button
                 type="button"
                 className="btn btn-outline btn-xs"
@@ -4751,6 +4815,7 @@ const activeTicketCount = data.orders.reduce(
                 }}>
                 Draft from low stock
               </button>
+              </div>
             </div>
             <form className="mt-4 space-y-3" onSubmit={submitPurchaseOrder}>
               <select
@@ -5657,6 +5722,88 @@ const activeTicketCount = data.orders.reduce(
                     ))}
                   </div>
                 ) : null}
+                {(() => {
+                  const reasons = wasteByReason(data);
+                  if (reasons.length === 0) return null;
+                  return (
+                    <div className="border-base-300 mt-3 border-t border-dashed pt-2">
+                      <p className="text-base-content/50 mb-1 text-xs font-bold">
+                        Waste by reason
+                      </p>
+                      <div className="space-y-1">
+                        {reasons.map((row) => (
+                          <div
+                            key={row.reason}
+                            className="flex justify-between text-xs">
+                            <span>
+                              {row.reason}{' '}
+                              <span className="text-base-content/45">
+                                ×{row.movements}
+                              </span>
+                            </span>
+                            <span className="font-mono">
+                              {formatVnd(row.cost)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </>
+            );
+          })()}
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Sales by hour of day</h2>
+          {(() => {
+            const rows = salesByHour(data.orders);
+            const totalSales = rows.reduce((sum, row) => sum + row.netSales, 0);
+            if (totalSales === 0) {
+              return (
+                <p className="text-base-content/50 mt-4 text-sm">
+                  No completed sales yet.
+                </p>
+              );
+            }
+            const max = Math.max(...rows.map((row) => row.netSales), 1);
+            const peak = rows.reduce((best, row) =>
+              row.netSales > best.netSales ? row : best
+            );
+            return (
+              <>
+                <p className="text-base-content/55 mt-2 text-xs">
+                  Peak hour{' '}
+                  <span className="font-mono font-bold">
+                    {String(peak.hour).padStart(2, '0')}:00
+                  </span>{' '}
+                  — {formatVnd(peak.netSales)} across {peak.orders} order(s)
+                </p>
+                <div className="mt-3 flex h-28 items-end gap-px">
+                  {rows.map((row) => (
+                    <div
+                      key={row.hour}
+                      className="group relative flex-1"
+                      title={`${String(row.hour).padStart(2, '0')}:00 — ${formatVnd(row.netSales)} · ${row.orders} order(s)`}>
+                      <div
+                        className="bg-neutral/70 group-hover:bg-neutral w-full rounded-t-sm"
+                        style={{
+                          height: `${Math.max(
+                            (row.netSales / max) * 100,
+                            row.netSales > 0 ? 4 : 1
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="text-base-content/40 mt-1 flex justify-between font-mono text-[10px]">
+                  <span>00</span>
+                  <span>06</span>
+                  <span>12</span>
+                  <span>18</span>
+                  <span>23</span>
+                </div>
               </>
             );
           })()}

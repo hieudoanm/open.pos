@@ -73,6 +73,7 @@ export interface Ingredient {
   reorderPoint: number;
   unitCost: number;
   expiryDate?: string;
+  supplierId?: string;
 }
 
 export interface SelectedModifier {
@@ -204,6 +205,7 @@ export interface StockMovement {
   reference: string;
   note: string;
   createdAt: string;
+  reason?: string;
 }
 
 export interface OnlineInboxLine {

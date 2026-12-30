@@ -94,6 +94,9 @@
 64. ~~market basket analysis~~ (done: frequently paired items report)
 65. ~~customer segments~~ (done: recency/frequency/spend segmentation)
 66. ~~reservation no-shows~~ (done: no-show tracking with rate analytics)
+67. ~~sales by hour~~ (done: 24-hour distribution heatmap with peak detection)
+68. ~~waste reasons~~ (done: categorized waste with cost breakdown)
+69. ~~preferred suppliers~~ (done: ingredient-supplier links, auto-drafted POs)
 
 ## Next vertical slices
 

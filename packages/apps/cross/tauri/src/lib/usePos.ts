@@ -246,7 +246,17 @@ export interface PosState {
     method: PaymentMethod;
     note: string;
   }) => void;
-  recordWaste: (ingredientId: string, quantity: number, note: string) => void;
+  recordWaste: (
+    ingredientId: string,
+    quantity: number,
+    note: string,
+    reason?: string
+  ) => void;
+  updateIngredient: (
+    ingredientId: string,
+    patch: { supplierId?: string }
+  ) => void;
+  draftLowStockPos: () => number;
   createModifierGroup: (input: {
     name: string;
     minSelections: number;
@@ -2242,7 +2252,7 @@ export function usePos(): PosState {
   );
 
   const recordWaste = useCallback(
-    (ingredientId: string, quantity: number, note: string) => {
+    (ingredientId: string, quantity: number, note: string, reason?: string) => {
       const ingredient = data.ingredients.find(
         (item) => item.id === ingredientId
       );
@@ -2263,6 +2273,7 @@ export function usePos(): PosState {
         reference: `WST-${Date.now().toString(36).toUpperCase()}`,
         note,
         createdAt: new Date().toISOString(),
+        reason: reason?.trim() || undefined,
       };
       setData((current) => ({
         ...current,
@@ -2372,6 +2383,92 @@ export function usePos(): PosState {
     },
     [data.ingredients]
   );
+
+  const updateIngredient = useCallback(
+    (ingredientId: string, patch: { supplierId?: string }) => {
+      const ingredient = data.ingredients.find(
+        (item) => item.id === ingredientId
+      );
+      if (!ingredient) throw new Error('Ingredient not found.');
+      if (
+        patch.supplierId &&
+        !(data.suppliers ?? []).some(
+          (supplier) => supplier.id === patch.supplierId
+        )
+      ) {
+        throw new Error('Supplier not found.');
+      }
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((item) =>
+          item.id === ingredientId ? { ...item, ...patch } : item
+        ),
+      }));
+    },
+    [data.ingredients, data.suppliers]
+  );
+
+  const draftLowStockPos = useCallback(() => {
+    const low = data.ingredients.filter(
+      (ingredient) =>
+        ingredient.supplierId && ingredient.onHand <= ingredient.reorderPoint
+    );
+    if (low.length === 0) {
+      throw new Error(
+        'No low-stock ingredients with a preferred supplier. Set supplier links in Inventory first.'
+      );
+    }
+    const groups = new Map<string, typeof low>();
+    for (const ingredient of low) {
+      if (
+        !(data.suppliers ?? []).some(
+          (supplier) =>
+            supplier.id === ingredient.supplierId && supplier.active
+        )
+      ) {
+        continue;
+      }
+      const group = groups.get(ingredient.supplierId!) ?? [];
+      group.push(ingredient);
+      groups.set(ingredient.supplierId!, group);
+    }
+    if (groups.size === 0) {
+      throw new Error(
+        'Low-stock ingredients have no active preferred supplier.'
+      );
+    }
+    const numeric = (data.purchaseOrders ?? [])
+      .map((po) => Number(po.number.replace(/^PO-/, '')))
+      .filter((value) => Number.isFinite(value));
+    let nextNumber = (numeric.length === 0 ? 0 : Math.max(...numeric)) + 1;
+    const created: PurchaseOrder[] = [];
+    for (const [supplierId, ingredients] of groups) {
+      const order: PurchaseOrder = {
+        id: makeId('po'),
+        number: `PO-${nextNumber.toString().padStart(4, '0')}`,
+        supplierId,
+        status: 'draft',
+        lines: ingredients.map((ingredient) => ({
+          ingredientId: ingredient.id,
+          quantity: Math.max(
+            ingredient.reorderPoint * 2 - ingredient.onHand,
+            ingredient.reorderPoint
+          ),
+          unitCost: ingredient.unitCost,
+          receivedQuantity: 0,
+        })),
+        note: 'Auto-drafted from low stock',
+        createdAt: new Date().toISOString(),
+      };
+      nextNumber += 1;
+      created.push(order);
+    }
+    setData((current) => ({
+      ...current,
+      purchaseOrders: [...created, ...(current.purchaseOrders ?? [])],
+    }));
+    return created.length;
+  }, [data]);
 
   const createModifierGroup = useCallback(
     (input: {
@@ -2817,6 +2914,8 @@ export function usePos(): PosState {
     toggleSoldOut,
     createTable,
     recordWaste,
+    updateIngredient,
+    draftLowStockPos,
     countStock,
     recordStocktake,
     createModifierGroup,

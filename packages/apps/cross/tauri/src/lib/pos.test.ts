@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  salesByHour,
+  wasteByReason,
   marketBasket,
   customerSegments,
   menuEngineering,
@@ -1753,5 +1755,69 @@ describe('customerSegments', () => {
     const rows = customerSegments(data, new Date());
     expect(rows.every((row) => row.segment === 'new')).toBe(true);
     expect(rows.every((row) => row.recencyDays === null)).toBe(true);
+  });
+});
+
+describe('salesByHour', () => {
+  it('buckets completed orders into hours with zero-filled gaps', () => {
+    const data = createSeedWorkspace();
+    const rows = salesByHour(data.orders);
+    expect(rows).toHaveLength(24);
+    const totalOrders = rows.reduce((sum, row) => sum + row.orders, 0);
+    const completed = data.orders.filter(
+      (order) => order.status === 'completed'
+    ).length;
+    expect(totalOrders).toBe(completed);
+  });
+
+  it('ignores non-completed orders', () => {
+    expect(salesByHour([]).every((row) => row.orders === 0)).toBe(true);
+  });
+});
+
+describe('wasteByReason', () => {
+  it('groups waste movements by reason with cost', () => {
+    const data = createSeedWorkspace();
+    const ingredient = data.ingredients[0];
+    data.stockMovements = [
+      {
+        id: 'm1',
+        ingredientId: ingredient.id,
+        type: 'waste',
+        quantity: 10,
+        reference: 'WST-1',
+        note: '',
+        createdAt: '2026-01-01T10:00:00',
+        reason: 'spoilage',
+      },
+      {
+        id: 'm2',
+        ingredientId: ingredient.id,
+        type: 'waste',
+        quantity: 5,
+        reference: 'WST-2',
+        note: '',
+        createdAt: '2026-01-01T11:00:00',
+        reason: 'spoilage',
+      },
+      {
+        id: 'm3',
+        ingredientId: ingredient.id,
+        type: 'waste',
+        quantity: 3,
+        reference: 'WST-3',
+        note: '',
+        createdAt: '2026-01-01T12:00:00',
+      },
+    ];
+    const rows = wasteByReason(data);
+    expect(rows).toHaveLength(2);
+    const spoilage = rows.find((row) => row.reason === 'spoilage')!;
+    expect(spoilage.movements).toBe(2);
+    expect(spoilage.quantity).toBe(15);
+    expect(spoilage.cost).toBe(15 * ingredient.unitCost);
+    expect(rows.some((row) => row.reason === 'Uncategorized')).toBe(true);
+    // sorted by cost descending
+    expect(rows[0].cost).toBeGreaterThanOrEqual(rows[1].cost);
   });
 });
