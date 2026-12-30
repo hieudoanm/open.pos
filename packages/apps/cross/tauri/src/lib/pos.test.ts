@@ -5,6 +5,8 @@ import {
   wasteCostTrend,
   cashVarianceHistory,
   ingredientPriceTrends,
+  loyaltyLiability,
+  prepTimeByItem,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3316,6 +3318,100 @@ describe('ingredientPriceTrends', () => {
         ],
         [{ id: 'ing-a', name: 'Flour', unit: 'kg' }]
       )
+    ).toHaveLength(0);
+  });
+});
+
+describe('loyaltyLiability', () => {
+  it('totals outstanding points, liability value and redemptions', () => {
+    const result = loyaltyLiability(
+      [
+        { tier: 'vip', points: 40 },
+        { tier: 'new', points: 10 },
+        { tier: 'vip', points: 5 },
+      ],
+      [
+        {
+          status: 'completed',
+          payments: [
+            { method: 'loyaltyPoints', amount: 20000 },
+            { method: 'cash', amount: 5000 },
+          ],
+        },
+      ] as never
+    );
+    expect(result.outstandingPoints).toBe(55);
+    expect(result.liabilityValue).toBe(550000);
+    expect(result.redeemedCount).toBe(1);
+    expect(result.redeemedValue).toBe(20000);
+    const vip = result.perTier.find((row) => row.tier === 'vip')!;
+    expect(vip.points).toBe(45);
+    expect(vip.members).toBe(2);
+  });
+});
+
+describe('prepTimeByItem', () => {
+  it('averages sent-to-ready minutes per item and ranks slowest first', () => {
+    const rows = prepTimeByItem([
+      {
+        lines: [
+          {
+            menuItemId: 'item-slow',
+            name: 'Slow stew',
+            station: 'hotKitchen',
+            status: 'served',
+            sentAt: '2026-01-01T12:00:00',
+            readyAt: '2026-01-01T12:30:00',
+          },
+          {
+            menuItemId: 'item-slow',
+            name: 'Slow stew',
+            station: 'hotKitchen',
+            status: 'served',
+            sentAt: '2026-01-01T13:00:00',
+            readyAt: '2026-01-01T13:10:00',
+          },
+          {
+            menuItemId: 'item-fast',
+            name: 'Fast salad',
+            station: 'coldKitchen',
+            status: 'served',
+            sentAt: '2026-01-01T12:00:00',
+            readyAt: '2026-01-01T12:05:00',
+          },
+        ],
+      },
+    ] as never);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].menuItemId).toBe('item-slow');
+    expect(rows[0].averageMinutes).toBe(20);
+    expect(rows[0].count).toBe(2);
+    expect(rows[1].averageMinutes).toBe(5);
+  });
+
+  it('skips lines without both timestamps and cancelled lines', () => {
+    expect(
+      prepTimeByItem([
+        {
+          lines: [
+            {
+              menuItemId: 'a',
+              name: 'A',
+              station: 'bar',
+              status: 'served',
+              sentAt: '2026-01-01T12:00:00',
+            },
+            {
+              menuItemId: 'b',
+              name: 'B',
+              station: 'bar',
+              status: 'cancelled',
+              sentAt: '2026-01-01T12:00:00',
+              readyAt: '2026-01-01T12:05:00',
+            },
+          ],
+        },
+      ] as never)
     ).toHaveLength(0);
   });
 });

@@ -3206,3 +3206,85 @@ export function ingredientPriceTrends(
     (a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent)
   );
 }
+
+export function loyaltyLiability(
+  customers: { tier: string; points: number }[],
+  orders: Order[]
+): {
+  outstandingPoints: number;
+  liabilityValue: number;
+  perTier: { tier: string; points: number; members: number }[];
+  redeemedCount: number;
+  redeemedValue: number;
+} {
+  const tiers = new Map<string, { points: number; members: number }>();
+  let outstanding = 0;
+  for (const customer of customers) {
+    outstanding += customer.points;
+    const row = tiers.get(customer.tier) ?? { points: 0, members: 0 };
+    row.points += customer.points;
+    row.members += 1;
+    tiers.set(customer.tier, row);
+  }
+  let redeemedCount = 0;
+  let redeemedValue = 0;
+  for (const order of orders) {
+    for (const payment of order.payments ?? []) {
+      if (payment.method === 'loyaltyPoints') {
+        redeemedCount += 1;
+        redeemedValue += payment.amount;
+      }
+    }
+  }
+  return {
+    outstandingPoints: outstanding,
+    liabilityValue: outstanding * 10_000,
+    perTier: [...tiers.entries()]
+      .map(([tier, row]) => ({ tier, points: row.points, members: row.members }))
+      .sort((a, b) => b.points - a.points),
+    redeemedCount,
+    redeemedValue,
+  };
+}
+
+export interface ItemPrepTimeRow {
+  menuItemId: string;
+  name: string;
+  station: KitchenStation;
+  averageMinutes: number;
+  count: number;
+}
+
+export function prepTimeByItem(orders: Order[]): ItemPrepTimeRow[] {
+  const buckets = new Map<
+    string,
+    { name: string; station: KitchenStation; total: number; count: number }
+  >();
+  for (const order of orders) {
+    for (const line of order.lines) {
+      if (!line.sentAt || !line.readyAt || line.status === 'cancelled') continue;
+      const minutes =
+        (new Date(line.readyAt).getTime() - new Date(line.sentAt).getTime()) /
+        60_000;
+      if (minutes < 0) continue;
+      const bucket = buckets.get(line.menuItemId) ?? {
+        name: line.name,
+        station: line.station,
+        total: 0,
+        count: 0,
+      };
+      bucket.total += minutes;
+      bucket.count += 1;
+      buckets.set(line.menuItemId, bucket);
+    }
+  }
+  return [...buckets.entries()]
+    .map(([menuItemId, bucket]) => ({
+      menuItemId,
+      name: bucket.name,
+      station: bucket.station,
+      averageMinutes: Math.round((bucket.total / bucket.count) * 10) / 10,
+      count: bucket.count,
+    }))
+    .sort((a, b) => b.averageMinutes - a.averageMinutes);
+}

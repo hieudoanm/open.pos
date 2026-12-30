@@ -164,3 +164,6 @@
 127. ~~customer merge~~ (done: merge duplicate records — combined points/visits/spend/favorites/notes, order reattachment, source removal)
 128. ~~cash variance history~~ (done: per-shift over/short table for the last ten closed shifts with cumulative variance)
 129. ~~ingredient price creep~~ (done: latest purchase cost vs prior average per ingredient with change-percent badges)
+130. ~~even-split payment helper~~ (done: ÷2/÷3/÷4 quick buttons in the payment panel filling an equal share of the balance)
+131. ~~loyalty liability report~~ (done: outstanding points, redemption-value exposure, per-tier breakdown and redemption history)
+132. ~~prep time by item~~ (done: per-item sent-to-ready averages ranked slowest first with severity badges)

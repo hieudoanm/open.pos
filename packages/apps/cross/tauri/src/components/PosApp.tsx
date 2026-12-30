@@ -70,6 +70,8 @@ import {
   wasteCostTrend,
   cashVarianceHistory,
   ingredientPriceTrends,
+  loyaltyLiability,
+  prepTimeByItem,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -1803,6 +1805,23 @@ const activeTicketCount = data.orders.reduce(
                     aria-label="Payment amount"
                     onChange={(event) => setPaymentAmount(event.target.value)}
                   />
+                  <div className="join">
+                    {[2, 3, 4].map((ways) => (
+                      <button
+                        key={ways}
+                        type="button"
+                        className="btn btn-ghost btn-xs join-item"
+                        title={`Split the balance ${ways} ways`}
+                        onClick={() =>
+                          setPaymentAmount(
+                            String(Math.ceil(Math.max(0, totals.balance) / ways))
+                          )
+                        }
+                      >
+                        ÷{ways}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     className="btn btn-neutral btn-sm"
                     disabled={
@@ -7298,6 +7317,92 @@ const activeTicketCount = data.orders.reduce(
                     </p>
                   </div>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Loyalty liability</h2>
+            {(() => {
+              const liability = loyaltyLiability(data.customers, data.orders);
+              return (
+                <div className="mt-3">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-sm">Outstanding</span>
+                    <span className="font-mono font-black">
+                      {liability.outstandingPoints} pts
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span className="text-base-content/60">
+                      Redemption value if claimed
+                    </span>
+                    <span className="text-error font-mono font-bold">
+                      {formatVnd(liability.liabilityValue)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span className="text-base-content/60">
+                      Redeemed to date
+                    </span>
+                    <span className="font-mono">
+                      {liability.redeemedCount}× ·{' '}
+                      {formatVnd(liability.redeemedValue)}
+                    </span>
+                  </div>
+                  {liability.perTier.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {liability.perTier.map((row) => (
+                        <span
+                          key={row.tier}
+                          className="badge badge-outline badge-xs font-mono"
+                        >
+                          {row.tier}: {row.points} pts / {row.members}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Prep time by item</h2>
+            {(() => {
+              const rows = prepTimeByItem(data.orders).slice(0, 8);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed kitchen production yet.
+                  </p>
+                );
+              }
+              return (
+                <ul className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <li
+                      key={row.menuItemId}
+                      className="flex items-center justify-between gap-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {row.name}
+                      </span>
+                      <span className="text-base-content/50 text-xs">
+                        {row.count}×
+                      </span>
+                      <span
+                        className={`badge badge-xs font-mono ${
+                          row.averageMinutes > 20
+                            ? 'badge-error'
+                            : row.averageMinutes > 12
+                              ? 'badge-warning'
+                              : 'badge-ghost'
+                        }`}
+                      >
+                        {row.averageMinutes} min
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               );
             })()}
           </Card>
