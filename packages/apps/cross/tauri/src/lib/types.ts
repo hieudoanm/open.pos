@@ -133,6 +133,8 @@ export interface DiningTable {
   capacity: number;
   status: TableStatus;
   activeOrderId?: string;
+  posX?: number;
+  posY?: number;
 }
 
 export interface Customer {

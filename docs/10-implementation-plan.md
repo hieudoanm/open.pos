@@ -61,6 +61,9 @@
 31. ~~bundle promotions~~ (done: fixed-price combos across multiple SKUs)
 32. ~~stock transfers~~ (done: inter-location transfer in/out with audit)
 33. ~~loyalty redemption~~ (done: points as a payment tender at checkout)
+34. ~~check splitting~~ (done: move selected lines into a separate check)
+35. ~~food cost and margins~~ (done: recipe-cost analytics per item)
+36. ~~visual floor plan~~ (done: draggable table positions on a room map)
 
 ## Next vertical slices
 

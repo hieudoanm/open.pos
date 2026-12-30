@@ -129,6 +129,8 @@ export interface PosState {
   togglePromotion: (promotionId: string) => void;
   cancelOrder: (orderId: string, reason?: string) => void;
   mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
+  splitLines: (orderId: string, lineIds: string[]) => string;
+  moveTablePosition: (tableId: string, posX: number, posY: number) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
   closeShift: (shiftId: string, closingCash: number) => void;
@@ -1134,6 +1136,77 @@ export function usePos(): PosState {
       });
     },
     [data]
+  );
+
+  const splitLines = useCallback(
+    (orderId: string, lineIds: string[]) => {
+      const order = requireActiveOrder(data, orderId);
+      if (lineIds.length === 0) {
+        throw new Error('Select at least one line to split.');
+      }
+      const movable = order.lines.filter(
+        (line) => lineIds.includes(line.id) && line.status !== 'cancelled'
+      );
+      if (movable.length !== lineIds.length) {
+        throw new Error('Some selected lines cannot move.');
+      }
+      const remaining = order.lines.filter((line) => !lineIds.includes(line.id));
+      if (remaining.filter((line) => line.status !== 'cancelled').length === 0) {
+        throw new Error('Cannot split every line — the check would be empty.');
+      }
+      if (order.payments.length > 0) {
+        throw new Error('Remove recorded payments before splitting the check.');
+      }
+      const id = makeId('order');
+      const newOrder: Order = {
+        id,
+        number: nextOrderNumber(data),
+        channel: order.channel,
+        customerId: order.customerId,
+        status: 'open',
+        lines: movable,
+        discountAmount: 0,
+        serviceChargeRate: order.serviceChargeRate,
+        payments: [],
+        staffId: order.staffId,
+        openedAt: new Date().toISOString(),
+        source: order.source,
+      };
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: [
+            newOrder,
+            ...current.orders.map((candidate) =>
+              candidate.id === orderId
+                ? { ...candidate, lines: remaining }
+                : candidate
+            ),
+          ],
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+      return id;
+    },
+    [data]
+  );
+
+  const moveTablePosition = useCallback(
+    (tableId: string, posX: number, posY: number) => {
+      setData((current) => ({
+        ...current,
+        tables: current.tables.map((table) =>
+          table.id === tableId
+            ? {
+                ...table,
+                posX: Math.min(Math.max(0, posX), 100),
+                posY: Math.min(Math.max(0, posY), 100),
+              }
+            : table
+        ),
+      }));
+    },
+    []
   );
 
   const mergeOrders = useCallback(
@@ -2213,6 +2286,8 @@ export function usePos(): PosState {
     fireHeldLines,
     addPointsPayment,
     recordTransfer,
+    splitLines,
+    moveTablePosition,
     createCustomer,
     createCategory,
     createMenuItem,

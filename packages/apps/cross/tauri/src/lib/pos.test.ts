@@ -33,6 +33,8 @@ import {
   validateOrder,
   prepTimeByStation,
   dailySalesTrend,
+  lineRecipeCost,
+  marginReport,
   kitchenTicketLines,
   refundAmountForLines,
   refundableQuantity,
@@ -1027,5 +1029,69 @@ describe('bundle promotions', () => {
     expect(
       calculateOrderTotals(order, [incomplete]).appliedPromotions
     ).toHaveLength(0);
+  });
+});
+
+describe('food cost and margin', () => {
+  it('computes recipe cost per line and margin report rows', () => {
+    const workspace = createSeedWorkspace();
+    const flan = workspace.menuItems.find((item) => item.sku === 'DS-001')!;
+    const line = {
+      id: 'l1',
+      menuItemId: flan.id,
+      sku: flan.sku,
+      name: flan.name,
+      station: flan.station,
+      quantity: 2,
+      unitPrice: flan.price,
+      vatRate: flan.vatRate,
+      modifiers: [],
+      note: '',
+      status: 'served' as const,
+    };
+    const cost = lineRecipeCost(line, workspace.menuItems, workspace.ingredients);
+    expect(cost).toBeGreaterThan(0);
+    // cost scales linearly with quantity
+    const single = lineRecipeCost(
+      { ...line, quantity: 1 },
+      workspace.menuItems,
+      workspace.ingredients
+    );
+    expect(cost).toBe(single * 2);
+
+    const order = {
+      id: 'o1',
+      number: 'POS-1',
+      channel: 'takeaway' as const,
+      status: 'completed' as const,
+      lines: [line],
+      discountAmount: 0,
+      serviceChargeRate: 0,
+      payments: [],
+      openedAt: '2027-01-01T10:00:00.000Z',
+      closedAt: '2027-01-01T11:00:00.000Z',
+    };
+    const rows = marginReport([order], workspace.menuItems, workspace.ingredients);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.name).toBe(flan.name);
+    expect(rows[0]!.revenue).toBe(flan.price * 2);
+    expect(rows[0]!.cost).toBe(cost);
+    expect(rows[0]!.margin).toBe(flan.price * 2 - cost);
+    // open orders are excluded
+    expect(
+      marginReport(
+        [{ ...order, status: 'open' as const }],
+        workspace.menuItems,
+        workspace.ingredients
+      )
+    ).toHaveLength(0);
+    // unknown menu items cost nothing rather than crashing
+    expect(
+      lineRecipeCost(
+        { ...line, menuItemId: 'gone' },
+        workspace.menuItems,
+        workspace.ingredients
+      )
+    ).toBe(0);
   });
 });

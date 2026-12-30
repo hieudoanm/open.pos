@@ -667,6 +667,72 @@ export function dailySalesTrend(
   return result;
 }
 
+export function lineRecipeCost(
+  line: OrderLine,
+  menuItems: MenuItem[],
+  ingredients: Ingredient[]
+): number {
+  const item = menuItems.find((candidate) => candidate.id === line.menuItemId);
+  if (!item) return 0;
+  const unitCost = item.recipe.reduce((sum, recipeLine) => {
+    const ingredient = ingredients.find(
+      (candidate) => candidate.id === recipeLine.ingredientId
+    );
+    return sum + (ingredient?.unitCost ?? 0) * recipeLine.quantity;
+  }, 0);
+  return unitCost * line.quantity;
+}
+
+export function orderRecipeCost(
+  order: Order,
+  menuItems: MenuItem[],
+  ingredients: Ingredient[]
+): number {
+  return order.lines
+    .filter((line) => line.status !== 'cancelled')
+    .reduce((sum, line) => sum + lineRecipeCost(line, menuItems, ingredients), 0);
+}
+
+export interface MarginRow {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  revenue: number;
+  cost: number;
+  margin: number;
+}
+
+export function marginReport(
+  orders: Order[],
+  menuItems: MenuItem[],
+  ingredients: Ingredient[]
+): MarginRow[] {
+  const rows = new Map<string, MarginRow>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      const revenue =
+        calculateLineAmount(line) - lineDiscount(line);
+      const cost = lineRecipeCost(line, menuItems, ingredients);
+      const row = rows.get(line.menuItemId) ?? {
+        menuItemId: line.menuItemId,
+        name: line.name,
+        quantity: 0,
+        revenue: 0,
+        cost: 0,
+        margin: 0,
+      };
+      row.quantity += line.quantity;
+      row.revenue += revenue;
+      row.cost += cost;
+      row.margin = row.revenue - row.cost;
+      rows.set(line.menuItemId, row);
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.margin - a.margin);
+}
+
 export function isWorkspaceData(value: unknown): value is WorkspaceData {
   if (!isRecord(value)) return false;
   return (

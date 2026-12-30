@@ -51,6 +51,7 @@ import {
   paymentTotals,
   dailySalesTrend,
   kitchenTicketLines,
+  marginReport,
   prepTimeByStation,
   purchaseOrderOutstanding,
   refundAmountForLines,
@@ -334,6 +335,10 @@ export default function PosApp() {
   const [customNote, setCustomNote] = useState('');
   const [customHeld, setCustomHeld] = useState(false);
   const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitLineIds, setSplitLineIds] = useState<string[]>([]);
+  const [floorDragId, setFloorDragId] = useState<string | null>(null);
+  const floorRef = useRef<HTMLDivElement>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerNote, setCustomerNote] = useState('');
@@ -970,7 +975,30 @@ export default function PosApp() {
                 {selectedOrder.lines.map((line) => (
                   <div
                     key={line.id}
-                    className="border-base-300 rounded-xl border p-3">
+                    className={cx(
+                      'border-base-300 rounded-xl border p-3',
+                      splitMode && splitLineIds.includes(line.id)
+                        ? 'border-warning bg-warning/10'
+                        : ''
+                    )}>
+                    {splitMode && line.status !== 'cancelled' ? (
+                      <label className="mb-2 flex cursor-pointer items-center gap-2 text-xs font-bold">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-xs"
+                          aria-label={`Split ${line.name}`}
+                          checked={splitLineIds.includes(line.id)}
+                          onChange={(event) =>
+                            setSplitLineIds((current) =>
+                              event.target.checked
+                                ? [...current, line.id]
+                                : current.filter((id) => id !== line.id)
+                            )
+                          }
+                        />
+                        Move to new check
+                      </label>
+                    ) : null}
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="font-bold">{line.name}</p>
@@ -1397,6 +1425,44 @@ export default function PosApp() {
                   onClick={() => setTicketOrderId(selectedOrder.id)}>
                   <PiPrinter /> Ticket
                 </button>
+                {splitMode ? (
+                  <>
+                    <button
+                      className="btn btn-warning btn-sm"
+                      disabled={splitLineIds.length === 0}
+                      onClick={() =>
+                        run(() => {
+                          const newId = pos.splitLines(
+                            selectedOrder.id,
+                            splitLineIds
+                          );
+                          setSelectedOrderId(newId);
+                          setSplitMode(false);
+                          setSplitLineIds([]);
+                        }, 'Lines moved to a new check.')
+                      }>
+                      Move {splitLineIds.length} to new check
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setSplitMode(false);
+                        setSplitLineIds([]);
+                      }}>
+                      Cancel split
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    disabled={selectedOrder.lines.length < 2}
+                    onClick={() => {
+                      setSplitMode(true);
+                      setSplitLineIds([]);
+                    }}>
+                    Split
+                  </button>
+                )}
                 <button
                   className="btn btn-primary btn-sm"
                   disabled={
@@ -2499,6 +2565,67 @@ export default function PosApp() {
               <PiPlus /> Add table
             </button>
           </form>
+        </Card>
+        <Card>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-black">Floor plan</h2>
+              <p className="text-base-content/50 text-xs">
+                Drag tables to arrange the room layout.
+              </p>
+            </div>
+          </div>
+          <div
+            ref={floorRef}
+            className="border-base-300 bg-base-200/40 relative mt-3 h-80 overflow-hidden rounded-2xl border"
+            onPointerMove={(event) => {
+              if (!floorDragId || !floorRef.current) return;
+              const rect = floorRef.current.getBoundingClientRect();
+              const posX = ((event.clientX - rect.left) / rect.width) * 100;
+              const posY = ((event.clientY - rect.top) / rect.height) * 100;
+              pos.moveTablePosition(floorDragId, posX, posY);
+            }}
+            onPointerUp={() => setFloorDragId(null)}
+            onPointerLeave={() => setFloorDragId(null)}>
+            {data.tables.map((table, index) => {
+              const posX = table.posX ?? 8 + (index % 4) * 24;
+              const posY = table.posY ?? 12 + Math.floor(index / 4) * 32;
+              return (
+                <button
+                  key={table.id}
+                  type="button"
+                  className={cx(
+                    'absolute flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 cursor-grab flex-col items-center justify-center rounded-2xl border-2 text-xs font-black shadow-sm select-none',
+                    floorDragId === table.id ? 'cursor-grabbing z-10' : '',
+                    table.status === 'available'
+                      ? 'border-success/60 bg-base-100'
+                      : table.status === 'seated' || table.status === 'ordering'
+                        ? 'border-warning/70 bg-warning/15'
+                        : 'border-info/60 bg-info/10'
+                  )}
+                  style={{ left: `${posX}%`, top: `${posY}%` }}
+                  aria-label={`Table ${table.label} on floor plan`}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    setFloorDragId(table.id);
+                  }}
+                  onClick={() => {
+                    const order = data.orders.find(
+                      (candidate) => candidate.id === table.activeOrderId
+                    );
+                    if (order) {
+                      setSelectedOrderId(order.id);
+                      setActiveModule('pos');
+                    }
+                  }}>
+                  <span>{table.label}</span>
+                  <span className="text-base-content/50 text-[10px] font-normal">
+                    {table.capacity} seats
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </Card>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {data.tables.map((table) => {
@@ -3979,6 +4106,71 @@ export default function PosApp() {
             </div>
           </Card>
         </div>
+        <Card>
+          <h2 className="text-lg font-black">Food cost & margin</h2>
+          {(() => {
+            const rows = marginReport(data.orders, data.menuItems, data.ingredients);
+            if (rows.length === 0) {
+              return (
+                <p className="text-base-content/50 mt-4 text-sm">
+                  No completed sales yet.
+                </p>
+              );
+            }
+            const revenue = rows.reduce((sum, row) => sum + row.revenue, 0);
+            const cost = rows.reduce((sum, row) => sum + row.cost, 0);
+            const costPercent =
+              revenue > 0 ? Math.round((cost / revenue) * 1000) / 10 : 0;
+            return (
+              <>
+                <div className="mt-3 flex items-center justify-between text-sm">
+                  <span className="text-base-content/55">
+                    Theoretical food cost
+                  </span>
+                  <span className="font-mono font-bold">
+                    {costPercent}% · {formatVnd(cost)} of {formatVnd(revenue)}
+                  </span>
+                </div>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th className="text-right">Qty</th>
+                        <th className="text-right">Revenue</th>
+                        <th className="text-right">Cost</th>
+                        <th className="text-right">Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.slice(0, 10).map((row) => (
+                        <tr key={row.menuItemId}>
+                          <td>{row.name}</td>
+                          <td className="text-right font-mono">
+                            {row.quantity}
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.revenue)}
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.cost)}
+                          </td>
+                          <td
+                            className={cx(
+                              'text-right font-mono font-bold',
+                              row.margin < 0 ? 'text-error' : ''
+                            )}>
+                            {formatVnd(row.margin)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </Card>
         <Card>
           <h2 className="text-lg font-black">Sales — last 14 days</h2>
           {(() => {

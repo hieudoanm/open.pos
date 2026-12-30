@@ -1700,3 +1700,69 @@ describe('loyalty redemption and stock transfers', () => {
     expect(promo?.bundleSkus).toEqual(['CF-001', 'DS-001']);
   });
 });
+
+describe('split checks and floor plan', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('moves selected lines into a new check', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => result.current.addLine(orderId, 'menu-flan', 1, []));
+    act(() => result.current.addLine(orderId, 'menu-flan', 2, [], 'second'));
+    const order = result.current.data.orders.find((o) => o.id === orderId)!;
+    const firstLine = order.lines[0]!;
+
+    // splitting everything rejected
+    expect(() =>
+      act(() =>
+        result.current.splitLines(orderId, order.lines.map((l) => l.id))
+      )
+    ).toThrow(/empty/);
+
+    let newId = '';
+    act(() => {
+      newId = result.current.splitLines(orderId, [firstLine.id]);
+    });
+    const source = result.current.data.orders.find((o) => o.id === orderId)!;
+    const target = result.current.data.orders.find((o) => o.id === newId)!;
+    expect(source.lines).toHaveLength(1);
+    expect(source.lines[0]!.note).toBe('second');
+    expect(target.lines).toHaveLength(1);
+    expect(target.lines[0]!.id).toBe(firstLine.id);
+    expect(target.channel).toBe('takeaway');
+    expect(target.number).not.toBe(source.number);
+    expect(target.status).toBe('open');
+
+    // splitting with payments recorded is blocked
+    act(() => result.current.addLine(newId, 'menu-flan', 1, []));
+    const targetNow = result.current.data.orders.find((o) => o.id === newId)!;
+    act(() => result.current.addPayment(newId, 'cash', 1000));
+    expect(() =>
+      act(() =>
+        result.current.splitLines(newId, [targetNow.lines[0]!.id])
+      )
+    ).toThrow(/payments/);
+    // empty selection
+    expect(() => act(() => result.current.splitLines(newId, []))).toThrow(
+      'at least one line'
+    );
+  });
+
+  it('clamps table positions into the floor plan', async () => {
+    const { result } = await setup();
+    const tableId = result.current.data.tables[0]!.id;
+    act(() => result.current.moveTablePosition(tableId, 150, -20));
+    const table = result.current.data.tables.find((t) => t.id === tableId)!;
+    expect(table.posX).toBe(100);
+    expect(table.posY).toBe(0);
+    act(() => result.current.moveTablePosition(tableId, 42.5, 66));
+    const moved = result.current.data.tables.find((t) => t.id === tableId)!;
+    expect(moved.posX).toBe(42.5);
+    expect(moved.posY).toBe(66);
+  });
+});
