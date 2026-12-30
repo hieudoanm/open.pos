@@ -173,3 +173,6 @@
 136. ~~reservation lead time~~ (done: booking timestamps captured at creation; average lead hours and same-day share analytics)
 137. ~~schedule adherence~~ (done: planned vs clocked hours per staff over 14 days with variance badges; shift plans keyed to staff members)
 138. ~~staff-linked shift plans~~ (done: schedule entries reference staff member IDs with a picker, enabling the adherence join)
+139. ~~sales by weekday~~ (done: average net sales and order counts per weekday over the trailing 8 weeks with bar visualization)
+140. ~~guest feedback~~ (done: 1-5 star ratings with comments on completed checks, captured from order history with distribution analytics)
+141. ~~packaging fees~~ (done: validated per-check packaging fee for takeaway/delivery, folded into totals and itemized in the payment panel)

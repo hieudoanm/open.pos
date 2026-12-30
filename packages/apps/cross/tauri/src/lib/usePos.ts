@@ -120,6 +120,8 @@ export interface PosState {
     reason: string
   ) => void;
   mergeCustomers: (sourceId: string, targetId: string) => void;
+  recordFeedback: (orderId: string, rating: number, note?: string) => void;
+  setPackagingFee: (orderId: string, amount: number | undefined) => void;
   addShiftPlan: (input: {
     staffId: string;
     date: string;
@@ -967,6 +969,53 @@ export function usePos(): PosState {
       }));
     },
     [data.customers]
+  );
+
+  const recordFeedback = useCallback(
+    (orderId: string, rating: number, note?: string) => {
+      const order = data.orders.find((candidate) => candidate.id === orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'completed') {
+        throw new Error('Feedback can only be recorded on completed orders.');
+      }
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        throw new Error('Rating must be a whole number between 1 and 5.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, rating, feedbackNote: note?.trim() || undefined }
+            : candidate
+        ),
+      }));
+    },
+    [data.orders]
+  );
+
+  const setPackagingFee = useCallback(
+    (orderId: string, amount: number | undefined) => {
+      const order = data.orders.find((candidate) => candidate.id === orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status === 'completed' || order.status === 'cancelled') {
+        throw new Error('Cannot change the packaging fee on a closed check.');
+      }
+      if (
+        amount !== undefined &&
+        (!Number.isInteger(amount) || amount < 0 || amount > 1_000_000)
+      ) {
+        throw new Error('Packaging fee must be a positive whole đồng amount.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, packagingFee: amount || undefined }
+            : candidate
+        ),
+      }));
+    },
+    [data.orders]
   );
 
   const addShiftPlan = useCallback(
@@ -3842,6 +3891,8 @@ export function usePos(): PosState {
     toggleStaffMeal,
     adjustLoyaltyPoints,
     mergeCustomers,
+    recordFeedback,
+    setPackagingFee,
     addShiftPlan,
     removeShiftPlan,
     correctTimePunch,

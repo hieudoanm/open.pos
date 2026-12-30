@@ -145,6 +145,9 @@ export interface Order {
   note?: string;
   deliveryZoneId?: string;
   deliveryFee?: number;
+  packagingFee?: number;
+  rating?: number;
+  feedbackNote?: string;
   deliveryAddress?: string;
   deliveryPhone?: string;
   driverName?: string;

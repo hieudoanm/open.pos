@@ -11,6 +11,8 @@ import {
   promoUsageReport,
   scheduleAdherence,
   reservationLeadTimes,
+  salesByWeekday,
+  feedbackSummary,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3560,5 +3562,58 @@ describe('reservationLeadTimes', () => {
       { startsAt: '2026-02-03T10:00:00', status: 'booked' },
     ]);
     expect(result.counted).toBe(0);
+  });
+});
+
+describe('salesByWeekday', () => {
+  it('averages net sales per weekday across occurrences', () => {
+    const now = new Date('2026-02-10T12:00:00');
+    const makeOrder = (closedAt: string, price: number) =>
+      ({
+        status: 'completed',
+        closedAt,
+        serviceChargeRate: 0,
+        discountAmount: 0,
+        payments: [],
+        lines: [
+          {
+            quantity: 1,
+            unitPrice: price,
+            vatRate: 0,
+            modifiers: [],
+            status: 'served',
+          },
+        ],
+      }) as never;
+    const rows = salesByWeekday(
+      [
+        // two mondays: 2026-02-02 and 2026-02-09
+        makeOrder('2026-02-02T20:00:00', 100000),
+        makeOrder('2026-02-09T20:00:00', 60000),
+        makeOrder('2026-02-03T20:00:00', 40000), // tuesday
+      ],
+      now
+    );
+    const monday = rows.find((row) => row.label === 'Mon')!;
+    expect(monday.averageSales).toBe(80000);
+    expect(monday.weeks).toBe(2);
+    const tuesday = rows.find((row) => row.label === 'Tue')!;
+    expect(tuesday.averageSales).toBe(40000);
+  });
+});
+
+describe('feedbackSummary', () => {
+  it('averages ratings and builds the distribution', () => {
+    const summary = feedbackSummary([
+      { rating: 5 },
+      { rating: 4 },
+      { rating: 4 },
+      { rating: 1 },
+      {},
+    ] as never);
+    expect(summary.count).toBe(4);
+    expect(summary.averageRating).toBe(3.5);
+    expect(summary.distribution.find((row) => row.rating === 4)?.count).toBe(2);
+    expect(summary.distribution.find((row) => row.rating === 3)?.count).toBe(0);
   });
 });

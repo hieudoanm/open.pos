@@ -76,6 +76,8 @@ import {
   promoUsageReport,
   scheduleAdherence,
   reservationLeadTimes,
+  salesByWeekday,
+  feedbackSummary,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -446,6 +448,7 @@ export default function PosApp() {
   >({});
   const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
   const [auditOrderId, setAuditOrderId] = useState<string | null>(null);
+  const [ratingOrderId, setRatingOrderId] = useState<string | null>(null);
   const [digestOpen, setDigestOpen] = useState(false);
   const [refundTargetId, setRefundTargetId] = useState<string | null>(null);
   const [refundQuantities, setRefundQuantities] = useState<
@@ -1401,6 +1404,35 @@ const activeTicketCount = data.orders.reduce(
                       </select>
                     </label>
                   ) : null}
+                  {selectedOrder.channel === 'takeaway' ||
+                  selectedOrder.channel === 'delivery' ? (
+                    <label className="flex items-center gap-1 text-xs">
+                      <span className="text-base-content/50 font-bold">
+                        Packaging
+                      </span>
+                      <input
+                        className="input input-bordered input-xs w-20 text-right font-mono"
+                        type="number"
+                        min="0"
+                        aria-label="Packaging fee"
+                        placeholder="0"
+                        defaultValue={selectedOrder.packagingFee ?? ''}
+                        key={`pkg-${selectedOrder.id}-${selectedOrder.packagingFee ?? 0}`}
+                        onBlur={(event) =>
+                          run(
+                            () =>
+                              pos.setPackagingFee(
+                                selectedOrder.id,
+                                event.target.value
+                                  ? Number(event.target.value)
+                                  : undefined
+                              ),
+                            'Packaging fee updated.'
+                          )
+                        }
+                      />
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
               {selectedOrder ? (
@@ -1663,6 +1695,14 @@ const activeTicketCount = data.orders.reduce(
                     <span className="text-base-content/55">Delivery fee</span>
                     <span className="font-mono">
                       {formatVnd(selectedOrder.deliveryFee)}
+                    </span>
+                  </div>
+                ) : null}
+                {selectedOrder.packagingFee ? (
+                  <div className="flex justify-between">
+                    <span className="text-base-content/55">Packaging</span>
+                    <span className="font-mono">
+                      {formatVnd(selectedOrder.packagingFee)}
                     </span>
                   </div>
                 ) : null}
@@ -3565,6 +3605,12 @@ const activeTicketCount = data.orders.reduce(
                             </button>
                             {order.status === 'completed' ? (
                               <>
+                                <button
+                                  className="btn btn-ghost btn-xs"
+                                  aria-label={`Rate ${order.number}`}
+                                  onClick={() => setRatingOrderId(order.id)}>
+                                  {order.rating ? `★${order.rating}` : 'Rate'}
+                                </button>
                                 <button
                                   className="btn btn-ghost btn-xs"
                                   onClick={() => setReceiptOrderId(order.id)}>
@@ -7325,6 +7371,91 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Sales by weekday</h2>
+            {(() => {
+              const rows = salesByWeekday(data.orders, new Date());
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed orders in the last 8 weeks.
+                  </p>
+                );
+              }
+              const peak = Math.max(...rows.map((row) => row.averageSales));
+              return (
+                <ul className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <li key={row.weekday} className="text-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold">{row.label}</span>
+                        <span className="font-mono text-xs">
+                          {formatVnd(row.averageSales)} · {row.averageOrders}{' '}
+                          orders
+                        </span>
+                      </div>
+                      <div className="bg-base-300 mt-0.5 h-1.5 rounded-full">
+                        <div
+                          className="bg-neutral h-1.5 rounded-full"
+                          style={{
+                            width: `${Math.round((row.averageSales / peak) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Guest feedback</h2>
+            {(() => {
+              const summary = feedbackSummary(data.orders);
+              if (summary.count === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No guest ratings recorded yet — rate completed checks from
+                    the order history.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    <span className="font-mono text-lg font-black">
+                      {summary.averageRating}
+                    </span>{' '}
+                    / 5 across {summary.count} rating(s)
+                  </p>
+                  <div className="mt-2 space-y-0.5">
+                    {summary.distribution
+                      .slice()
+                      .reverse()
+                      .map((row) => (
+                        <div
+                          key={row.rating}
+                          className="flex items-center gap-2 text-xs"
+                        >
+                          <span className="w-3 font-mono">{row.rating}</span>
+                          <div className="bg-base-300 h-1.5 flex-1 rounded-full">
+                            <div
+                              className={`h-1.5 rounded-full ${row.rating >= 4 ? 'bg-success' : row.rating === 3 ? 'bg-warning' : 'bg-error'}`}
+                              style={{
+                                width: `${summary.count ? Math.round((row.count / summary.count) * 100) : 0}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="text-base-content/50 w-6 text-right font-mono">
+                            {row.count}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Schedule adherence</h2>
             {(() => {
               const rows = scheduleAdherence(
@@ -10111,6 +10242,79 @@ const activeTicketCount = data.orders.reduce(
         </div>
       ) : null}
 
+      {ratingOrderId
+        ? (() => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === ratingOrderId
+            );
+            if (!order) return null;
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close rating"
+                  onClick={() => setRatingOrderId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative w-full max-w-xs border shadow-2xl">
+                  <div className="card-body">
+                    <h2 className="text-lg font-black">
+                      Rate {order.number}
+                    </h2>
+                    <form
+                      className="mt-2 space-y-3"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        run(
+                          () =>
+                            pos.recordFeedback(
+                              order.id,
+                              Number(form.get('rating')),
+                              String(form.get('note') ?? '')
+                            ),
+                          'Feedback recorded.'
+                        );
+                        setRatingOrderId(null);
+                      }}>
+                      <div
+                        className="flex justify-center gap-1"
+                        role="radiogroup"
+                        aria-label="Star rating"
+                      >
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <label key={star} className="cursor-pointer text-2xl">
+                            <input
+                              type="radio"
+                              name="rating"
+                              value={star}
+                              className="peer sr-only"
+                              defaultChecked={order.rating === star}
+                              required
+                            />
+                            <span className="text-base-300 peer-checked:text-warning">
+                              ★
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <input
+                        className="input input-bordered input-sm w-full"
+                        name="note"
+                        placeholder="Comment (optional)"
+                        aria-label="Feedback comment"
+                        defaultValue={order.feedbackNote ?? ''}
+                        maxLength={200}
+                      />
+                      <button className="btn btn-neutral btn-sm w-full" type="submit">
+                        Save rating
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {auditOrderId
         ? (() => {
             const order = data.orders.find(

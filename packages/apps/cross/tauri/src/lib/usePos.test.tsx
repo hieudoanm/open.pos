@@ -3824,3 +3824,85 @@ describe('reservation booking timestamps', () => {
     expect(new Date(reservation.createdAt!).getTime()).toBeGreaterThan(0);
   });
 });
+
+describe('guest feedback', () => {
+  it('records ratings on completed orders only', () => {
+    const { result } = renderHook(() => usePos());
+    const completed = result.current.data.orders.find(
+      (order) => order.status === 'completed'
+    );
+    if (!completed) throw new Error('seed lacks a completed order');
+    act(() => {
+      result.current.recordFeedback(completed.id, 5, 'Great');
+    });
+    const after = result.current.data.orders.find(
+      (order) => order.id === completed.id
+    )!;
+    expect(after.rating).toBe(5);
+    expect(after.feedbackNote).toBe('Great');
+  });
+
+  it('rejects invalid ratings and non-completed orders', () => {
+    const { result } = renderHook(() => usePos());
+    const completed = result.current.data.orders.find(
+      (order) => order.status === 'completed'
+    )!;
+    expect(() =>
+      act(() => {
+        result.current.recordFeedback(completed.id, 6);
+      })
+    ).toThrow(/between 1 and 5/);
+    const open = result.current.data.orders.find(
+      (order) => order.status !== 'completed' && order.status !== 'cancelled'
+    );
+    if (open) {
+      expect(() =>
+        act(() => {
+          result.current.recordFeedback(open.id, 4);
+        })
+      ).toThrow(/completed orders/);
+    }
+  });
+});
+
+describe('packaging fees', () => {
+  it('sets and clears a validated fee on open checks', () => {
+    const { result } = renderHook(() => usePos());
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.setPackagingFee(orderId, 5000);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.packagingFee
+    ).toBe(5000);
+    act(() => {
+      result.current.setPackagingFee(orderId, undefined);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.packagingFee
+    ).toBeUndefined();
+  });
+
+  it('rejects negative or fractional fees', () => {
+    const { result } = renderHook(() => usePos());
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    expect(() =>
+      act(() => {
+        result.current.setPackagingFee(orderId, -100);
+      })
+    ).toThrow(/positive whole/);
+    expect(() =>
+      act(() => {
+        result.current.setPackagingFee(orderId, 10.5);
+      })
+    ).toThrow(/positive whole/);
+  });
+});

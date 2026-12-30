@@ -209,7 +209,12 @@ export function calculateOrderTotals(
     return sum + Math.round(discounted * line.vatRate);
   }, 0);
   const total =
-    subtotal - discount + serviceCharge + vat + (order.deliveryFee ?? 0);
+    subtotal -
+    discount +
+    serviceCharge +
+    vat +
+    (order.deliveryFee ?? 0) +
+    (order.packagingFee ?? 0);
   const paid = order.payments.reduce((sum, payment) => sum + payment.amount, 0);
   return {
     subtotal,
@@ -3446,5 +3451,80 @@ export function reservationLeadTimes(
     averageLeadHours: counted ? Math.round((totalHours / counted) * 10) / 10 : 0,
     sameDayPercent: counted ? Math.round((sameDay / counted) * 100) : 0,
     counted,
+  };
+}
+
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export interface WeekdaySalesRow {
+  weekday: number;
+  label: string;
+  averageSales: number;
+  averageOrders: number;
+  weeks: number;
+}
+
+export function salesByWeekday(orders: Order[], now: Date): WeekdaySalesRow[] {
+  const since = new Date(now);
+  since.setDate(since.getDate() - 56);
+  since.setHours(0, 0, 0, 0);
+  const buckets = new Map<number, Map<string, { sales: number; orders: number }>>();
+  for (const order of orders) {
+    if (order.status !== 'completed' || !order.closedAt) continue;
+    const closed = new Date(order.closedAt);
+    if (closed < since) continue;
+    const weekday = closed.getDay();
+    const dayKey = order.closedAt.slice(0, 10);
+    const perDay = buckets.get(weekday) ?? new Map<string, { sales: number; orders: number }>();
+    const day = perDay.get(dayKey) ?? { sales: 0, orders: 0 };
+    day.sales += calculateOrderTotals(order).total;
+    day.orders += 1;
+    perDay.set(dayKey, day);
+    buckets.set(weekday, perDay);
+  }
+  const rows: WeekdaySalesRow[] = [];
+  for (let weekday = 0; weekday < 7; weekday += 1) {
+    const perDay = buckets.get(weekday);
+    if (!perDay || perDay.size === 0) continue;
+    const days = [...perDay.values()];
+    rows.push({
+      weekday,
+      label: WEEKDAY_NAMES[weekday],
+      averageSales: Math.round(
+        days.reduce((sum, day) => sum + day.sales, 0) / days.length
+      ),
+      averageOrders: Math.round(
+        (days.reduce((sum, day) => sum + day.orders, 0) / days.length) * 10
+      ) / 10,
+      weeks: days.length,
+    });
+  }
+  return rows.sort((a, b) => b.averageSales - a.averageSales);
+}
+
+export function feedbackSummary(orders: Order[]): {
+  averageRating: number;
+  count: number;
+  distribution: { rating: number; count: number }[];
+} {
+  const rated = orders.filter(
+    (order) => typeof order.rating === 'number' && order.rating >= 1
+  );
+  if (rated.length === 0) {
+    return { averageRating: 0, count: 0, distribution: [] };
+  }
+  const distribution = [1, 2, 3, 4, 5].map((rating) => ({
+    rating,
+    count: rated.filter((order) => order.rating === rating).length,
+  }));
+  return {
+    averageRating:
+      Math.round(
+        (rated.reduce((sum, order) => sum + (order.rating ?? 0), 0) /
+          rated.length) *
+          10
+      ) / 10,
+    count: rated.length,
+    distribution,
   };
 }
