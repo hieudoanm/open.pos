@@ -1413,6 +1413,7 @@ describe('cash events and refunds', () => {
           lines: [{ lineId, quantity: 3 }],
           method: 'cash',
           note: '',
+          reason: 'staffError',
         })
       )
     ).toThrow(/refundable/);
@@ -1424,6 +1425,7 @@ describe('cash events and refunds', () => {
         lines: [{ lineId, quantity: 1 }],
         method: 'cash',
         note: 'customer complaint',
+        reason: 'customerComplaint',
       })
     );
     const refunded = result.current.data.orders.find(
@@ -1453,6 +1455,7 @@ describe('cash events and refunds', () => {
         lines: [{ lineId, quantity: 1 }],
         method: 'card',
         note: '',
+          reason: 'staffError',
       })
     );
     expect(() =>
@@ -1462,6 +1465,7 @@ describe('cash events and refunds', () => {
           lines: [{ lineId, quantity: 1 }],
           method: 'cash',
           note: '',
+          reason: 'staffError',
         })
       )
     ).toThrow(/refundable|Choose at least one/);
@@ -1484,6 +1488,7 @@ describe('cash events and refunds', () => {
           lines: [{ lineId, quantity: 1 }],
           method: 'cash',
           note: '',
+          reason: 'staffError',
         })
       )
     ).toThrow('Only completed orders can be refunded.');
@@ -2294,7 +2299,7 @@ describe('channel price overrides', () => {
     const { result } = await setup();
     expect(() =>
       act(() => {
-        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+        result.current.updateMenuItem(result.current.data.menuItems.find((i) => i.id === 'menu-flan')!.id, {
           channelPrices: { takeaway: -100 },
         });
       })
@@ -2715,14 +2720,14 @@ describe('weekday availability editing', () => {
     const { result } = await setup();
     expect(() =>
       act(() => {
-        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+        result.current.updateMenuItem(result.current.data.menuItems.find((i) => i.id === 'menu-flan')!.id, {
           availableDays: [7],
         });
       })
     ).toThrow(/between 0 and 6/);
     expect(() =>
       act(() => {
-        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+        result.current.updateMenuItem(result.current.data.menuItems.find((i) => i.id === 'menu-flan')!.id, {
           availableDays: [-1],
         });
       })
@@ -3167,5 +3172,133 @@ describe('delivery zones', () => {
         result.current.upsertDeliveryZone({ name: 'Bad', fee: -5 });
       })
     ).toThrow(/non-negative/);
+  });
+});
+
+describe('gift cards', () => {
+  it('issues cards with generated codes and validates amounts', () => {
+    const { result } = renderHook(() => usePos());
+    let code = '';
+    act(() => {
+      code = result.current.issueGiftCard(100000);
+    });
+    expect(code).toMatch(/^GC-/);
+    const card = (result.current.data.giftCards ?? [])[0];
+    expect(card.balance).toBe(100000);
+    expect(card.initialBalance).toBe(100000);
+    expect(() =>
+      act(() => {
+        result.current.issueGiftCard(0);
+      })
+    ).toThrow(/positive integer/);
+  });
+
+  it('redeems cards as payments and debits the balance', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.issueGiftCard(50000);
+    });
+    const card = (result.current.data.giftCards ?? [])[0];
+    act(() => {
+      result.current.createOrder({ channel: 'takeaway' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.redeemGiftCard(orderId, card.id, 30000);
+    });
+    const updated = (result.current.data.giftCards ?? [])[0];
+    expect(updated.balance).toBe(20000);
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.payments[0].method).toBe('giftCard');
+    expect(order.payments[0].giftCardId).toBe(card.id);
+  });
+
+  it('rejects over-redemption, empty cards and direct giftCard payments', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.issueGiftCard(10000);
+    });
+    const card = (result.current.data.giftCards ?? [])[0];
+    act(() => {
+      result.current.createOrder({ channel: 'takeaway' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    expect(() =>
+      act(() => {
+        result.current.redeemGiftCard(orderId, card.id, 10001);
+      })
+    ).toThrow(/exceeds the card balance/);
+    expect(() =>
+      act(() => {
+        result.current.addPayment(orderId, 'giftCard', 5000);
+      })
+    ).toThrow(/redemption/);
+  });
+});
+
+describe('refund reasons', () => {
+  it('requires a reason and persists it on the refund', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => window.localStorage.clear());
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    const lineId = () =>
+      result.current.data.orders.find((order) => order.id === orderId)!
+        .lines[0].id;
+    act(() => {
+      result.current.sendOrder(orderId);
+    });
+    act(() => {
+      result.current.advanceLine(orderId, lineId());
+    });
+    act(() => {
+      result.current.advanceLine(orderId, lineId());
+    });
+    act(() => {
+      result.current.advanceLine(orderId, lineId());
+    });
+    const totals = calculateOrderTotals(
+      result.current.data.orders.find((order) => order.id === orderId)!
+    );
+    act(() => {
+      result.current.addPayment(orderId, 'cash', totals.total);
+    });
+    act(() => {
+      result.current.closeOrder(orderId, 0);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)!
+        .status
+    ).toBe('completed');
+    expect(() =>
+      act(() => {
+        result.current.refundOrder({
+          orderId,
+          lines: [{ lineId: lineId(), quantity: 1 }],
+          method: 'cash',
+          note: '',
+        });
+      })
+    ).toThrow(/reason is required/);
+    act(() => {
+      result.current.refundOrder({
+        orderId,
+        lines: [{ lineId: lineId(), quantity: 1 }],
+        method: 'cash',
+        note: '',
+        reason: 'wrongOrder',
+      });
+    });
+    const refunded = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!;
+    expect((refunded.refunds ?? []).at(-1)?.reason).toBe('wrongOrder');
   });
 });

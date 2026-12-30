@@ -387,6 +387,7 @@ export function paymentTotals(orders: Order[]): Record<PaymentMethod, number> {
     eWallet: 0,
     loyaltyPoints: 0,
     onAccount: 0,
+    giftCard: 0,
   };
   for (const order of orders) {
     for (const payment of order.payments) {
@@ -595,6 +596,7 @@ export function paymentLabel(method: Payment['method']): string {
     eWallet: 'E-wallet',
     loyaltyPoints: 'Loyalty points',
     onAccount: 'On account',
+    giftCard: 'Gift card',
   }[method];
 }
 
@@ -2743,4 +2745,63 @@ export function kitchenAllDayCounts(
       ? b.quantity - a.quantity
       : a.station.localeCompare(b.station)
   );
+}
+
+export const REFUND_REASONS = [
+  'customerComplaint',
+  'wrongOrder',
+  'qualityIssue',
+  'overcharge',
+  'staffError',
+  'other',
+] as const;
+
+export function refundReasonLabel(reason: string): string {
+  return (
+    {
+      customerComplaint: 'Customer complaint',
+      wrongOrder: 'Wrong order',
+      qualityIssue: 'Quality issue',
+      overcharge: 'Overcharge',
+      staffError: 'Staff error',
+      other: 'Other',
+    }[reason] ?? reason
+  );
+}
+
+/** Refund exposure grouped by reason — the loss-control breakdown. */
+export function refundsByReason(
+  orders: Order[]
+): { reason: string; count: number; amount: number }[] {
+  const buckets = new Map<string, { count: number; amount: number }>();
+  for (const order of orders) {
+    for (const refund of order.refunds ?? []) {
+      const key = refund.reason?.trim() || 'uncategorized';
+      const bucket = buckets.get(key) ?? { count: 0, amount: 0 };
+      bucket.count += 1;
+      bucket.amount += refund.amount;
+      buckets.set(key, bucket);
+    }
+  }
+  return [...buckets.entries()]
+    .map(([reason, bucket]) => ({ reason, ...bucket }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+/** Occupied minutes for a table's active order. */
+export function seatingMinutes(order: Order | undefined, now: Date): number {
+  if (!order) return 0;
+  return Math.max(
+    1,
+    Math.round((now.getTime() - new Date(order.openedAt).getTime()) / 60000)
+  );
+}
+
+/** Severity of an occupied table by elapsed minutes: warning past 60, critical past 90. */
+export function seatingSeverity(
+  minutes: number
+): 'normal' | 'warning' | 'critical' {
+  if (minutes > 90) return 'critical';
+  if (minutes > 60) return 'warning';
+  return 'normal';
 }

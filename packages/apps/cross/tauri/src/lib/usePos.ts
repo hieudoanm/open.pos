@@ -111,6 +111,8 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  issueGiftCard: (amount: number, note?: string) => string;
+  redeemGiftCard: (orderId: string, cardId: string, amount: number) => void;
   setDeliveryZone: (orderId: string, zoneId: string | null) => void;
   upsertDeliveryZone: (zone: { id?: string; name: string; fee: number }) => void;
   removeDeliveryZone: (zoneId: string) => void;
@@ -269,6 +271,7 @@ export interface PosState {
     lines: Array<{ lineId: string; quantity: number }>;
     method: PaymentMethod;
     note: string;
+    reason?: string;
   }) => void;
   recordWaste: (
     ingredientId: string,
@@ -785,6 +788,9 @@ export function usePos(): PosState {
       if (!Number.isFinite(amount) || amount <= 0) {
         throw new Error('Payment amount must be positive.');
       }
+      if (method === 'giftCard') {
+        throw new Error('Use gift-card redemption so the card balance is debited.');
+      }
       if (method === 'onAccount') {
         const order = data.orders.find((candidate) => candidate.id === orderId);
         if (!order?.customerId) {
@@ -810,6 +816,72 @@ export function usePos(): PosState {
         orders: current.orders.map((candidate) =>
           candidate.id === orderId
             ? { ...candidate, payments: [...candidate.payments, payment] }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const issueGiftCard = useCallback(
+    (amount: number, note?: string) => {
+      if (!Number.isInteger(amount) || amount <= 0) {
+        throw new Error('Gift cards must be issued with a positive integer balance.');
+      }
+      if (amount > 100_000_000) {
+        throw new Error('Gift card balances are capped at 100.000.000 ₫.');
+      }
+      const code = `GC-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      const card = {
+        id: makeId('gift'),
+        code,
+        initialBalance: amount,
+        balance: amount,
+        issuedAt: new Date().toISOString(),
+        ...(note?.trim() ? { note: note.trim() } : {}),
+      };
+      setData((current) => ({
+        ...current,
+        giftCards: [...(current.giftCards ?? []), card],
+      }));
+      return code;
+    },
+    []
+  );
+
+  const redeemGiftCard = useCallback(
+    (orderId: string, cardId: string, amount: number) => {
+      requireActiveOrder(data, orderId);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Redemption amount must be positive.');
+      }
+      const card = (data.giftCards ?? []).find(
+        (candidate) => candidate.id === cardId
+      );
+      if (!card) throw new Error('Gift card not found.');
+      if (card.balance <= 0) throw new Error('This gift card is empty.');
+      if (amount > card.balance) {
+        throw new Error(
+          `Redemption exceeds the card balance of ${card.balance}.`
+        );
+        }
+      const payment: Payment = {
+        id: makeId('pay'),
+        method: 'giftCard',
+        amount: Math.round(amount),
+        tenderedAt: new Date().toISOString(),
+        giftCardId: cardId,
+      };
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, payments: [...candidate.payments, payment] }
+            : candidate
+        ),
+        giftCards: (current.giftCards ?? []).map((candidate) =>
+          candidate.id === cardId
+            ? { ...candidate, balance: candidate.balance - Math.round(amount) }
             : candidate
         ),
       }));
@@ -2496,6 +2568,7 @@ export function usePos(): PosState {
       lines: Array<{ lineId: string; quantity: number }>;
       method: PaymentMethod;
       note: string;
+      reason?: string;
     }) => {
       const order = data.orders.find(
         (candidate) => candidate.id === input.orderId
@@ -2503,6 +2576,9 @@ export function usePos(): PosState {
       if (!order) throw new Error('Order not found.');
       if (order.status !== 'completed') {
         throw new Error('Only completed orders can be refunded.');
+      }
+      if (!input.reason?.trim()) {
+        throw new Error('A refund reason is required.');
       }
       const requested = input.lines.filter((entry) => entry.quantity > 0);
       if (requested.length === 0) {
@@ -2537,6 +2613,7 @@ export function usePos(): PosState {
         amount,
         note: input.note.trim(),
         createdAt: now,
+        reason: input.reason?.trim(),
       };
       const payment: Payment = {
         id: makeId('payment'),
@@ -3276,6 +3353,8 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    issueGiftCard,
+    redeemGiftCard,
     setDeliveryZone,
     upsertDeliveryZone,
     removeDeliveryZone,

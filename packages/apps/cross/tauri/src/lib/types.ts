@@ -21,7 +21,8 @@ export type PaymentMethod =
   | 'bankTransfer'
   | 'eWallet'
   | 'loyaltyPoints'
-  | 'onAccount';
+  | 'onAccount'
+  | 'giftCard';
 
 export type TableStatus =
   'available' | 'seated' | 'ordering' | 'billed' | 'cleaning';
@@ -117,6 +118,7 @@ export interface Payment {
   tipAmount?: number;
   tenderedAt: string;
   points?: number;
+  giftCardId?: string;
 }
 
 export interface Tip {
@@ -276,6 +278,15 @@ export interface RestaurantProfile {
   deliveryZones?: DeliveryZone[];
 }
 
+export interface GiftCard {
+  id: string;
+  code: string;
+  initialBalance: number;
+  balance: number;
+  issuedAt: string;
+  note?: string;
+}
+
 export interface TabSettlement {
   id: string;
   customerId: string;
@@ -306,6 +317,7 @@ export interface WorkspaceData {
   purchaseOrders?: PurchaseOrder[];
   cashEvents?: CashEvent[];
   tabSettlements?: TabSettlement[];
+  giftCards?: GiftCard[];
   waitlist?: WaitlistEntry[];
 }
 
@@ -367,6 +379,7 @@ export interface Refund {
   amount: number;
   note: string;
   createdAt: string;
+  reason?: string;
 }
 
 export interface Supplier {

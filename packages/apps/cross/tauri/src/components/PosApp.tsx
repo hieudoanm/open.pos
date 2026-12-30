@@ -57,6 +57,11 @@ import {
   customerTabBalance,
   tabExposureReport,
   kitchenAllDayCounts,
+  REFUND_REASONS,
+  refundReasonLabel,
+  refundsByReason,
+  seatingMinutes,
+  seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -379,6 +384,7 @@ export default function PosApp() {
   );
   const [discountInput, setDiscountInput] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentGiftCardId, setPaymentGiftCardId] = useState('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [receiptOrderId, setReceiptOrderId] = useState<string | null>(null);
   const [customizingItemId, setCustomizingItemId] = useState<string | null>(
@@ -432,6 +438,7 @@ export default function PosApp() {
   >({});
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
   const [refundNote, setRefundNote] = useState('');
+  const [refundReason, setRefundReason] = useState('customerComplaint');
   const [cashType, setCashType] = useState<'payIn' | 'payOut' | 'noSale'>('payOut');
   const [cashAmount, setCashAmount] = useState('');
   const [cashNote, setCashNote] = useState('');
@@ -1707,6 +1714,24 @@ const activeTicketCount = data.orders.reduce(
                     ))}
                   </div>
                 ) : null}
+                {paymentMethod === 'giftCard' ? (
+                  <select
+                    className="select select-bordered select-sm mb-2 w-full"
+                    aria-label="Gift card"
+                    value={paymentGiftCardId}
+                    onChange={(event) =>
+                      setPaymentGiftCardId(event.target.value)
+                    }>
+                    <option value="">Choose a gift card…</option>
+                    {(data.giftCards ?? [])
+                      .filter((card) => card.balance > 0)
+                      .map((card) => (
+                        <option key={card.id} value={card.id}>
+                          {card.code} — {formatVnd(card.balance)}
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
                 <div className="grid grid-cols-[1fr_110px_70px] gap-2">
                   <select
                     className="select select-bordered select-sm"
@@ -1722,6 +1747,7 @@ const activeTicketCount = data.orders.reduce(
                         'bankTransfer',
                         'eWallet',
                         'onAccount',
+                        'giftCard',
                       ] as PaymentMethod[]
                     ).map((method) => (
                       <option
@@ -1753,11 +1779,22 @@ const activeTicketCount = data.orders.reduce(
                     }
                     onClick={() =>
                       run(() => {
-                        pos.addPayment(
-                          selectedOrder.id,
-                          paymentMethod,
-                          Number(paymentAmount)
-                        );
+                        if (paymentMethod === 'giftCard') {
+                          if (!paymentGiftCardId) {
+                            throw new Error('Choose a gift card first.');
+                          }
+                          pos.redeemGiftCard(
+                            selectedOrder.id,
+                            paymentGiftCardId,
+                            Number(paymentAmount)
+                          );
+                        } else {
+                          pos.addPayment(
+                            selectedOrder.id,
+                            paymentMethod,
+                            Number(paymentAmount)
+                          );
+                        }
                         setPaymentAmount('');
                       }, 'Payment recorded.')
                     }>
@@ -3689,6 +3726,37 @@ const activeTicketCount = data.orders.reduce(
             })}
           </div>
         </Card>
+        {(() => {
+          const overtime = data.tables
+            .map((table) => ({
+              table,
+              order: data.orders.find(
+                (candidate) => candidate.id === table.activeOrderId
+              ),
+            }))
+            .filter(
+              (entry) =>
+                entry.order &&
+                seatingSeverity(seatingMinutes(entry.order, new Date())) !==
+                  'normal'
+            );
+          if (overtime.length === 0) return null;
+          return (
+            <div className="alert alert-warning py-2 text-sm">
+              <span>
+                {overtime.length}{' '}
+                {overtime.length === 1 ? 'table is' : 'tables are'} seating
+                long:{' '}
+                {overtime
+                  .map(
+                    (entry) =>
+                      `${entry.table.label} (${seatingMinutes(entry.order!, new Date())}m)`
+                  )
+                  .join(', ')}
+              </span>
+            </div>
+          );
+        })()}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {data.tables.map((table) => {
             const order = data.orders.find(
@@ -3715,17 +3783,28 @@ const activeTicketCount = data.orders.reduce(
                         {order.lines.length} item lines ·{' '}
                         {formatVnd(calculateOrderTotals(order).total)}
                       </p>
-                      <p className="text-warning/80 mt-0.5 text-xs font-bold">
-                        occupied{' '}
-                        {Math.max(
-                          1,
-                          Math.round(
-                            (Date.now() - new Date(order.openedAt).getTime()) /
-                              60000
-                          )
-                        )}{' '}
-                        min
-                      </p>
+                      {(() => {
+                        const minutes = seatingMinutes(order, new Date());
+                        const severity = seatingSeverity(minutes);
+                        return (
+                          <p
+                            className={cx(
+                              'mt-0.5 text-xs font-bold',
+                              severity === 'critical'
+                                ? 'text-error'
+                                : severity === 'warning'
+                                  ? 'text-warning'
+                                  : 'text-base-content/50'
+                            )}>
+                            occupied {minutes} min
+                            {severity !== 'normal'
+                              ? severity === 'critical'
+                                ? ' — very long seating'
+                                : ' — long seating'
+                              : ''}
+                          </p>
+                        );
+                      })()}
                     </>
                   ) : (
                     <p className="text-base-content/45">Ready for seating</p>
@@ -4747,6 +4826,67 @@ const activeTicketCount = data.orders.reduce(
               Create customer
             </button>
           </form>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Gift cards</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Issue stored-value cards, redeem them at the register.
+          </p>
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              try {
+                const code = pos.issueGiftCard(Number(form.get('amount')));
+                setNotice({
+                  kind: 'success',
+                  text: `Gift card ${code} issued.`,
+                });
+                event.currentTarget.reset();
+              } catch (error) {
+                setNotice({
+                  kind: 'error',
+                  text:
+                    error instanceof Error ? error.message : 'Issue failed.',
+                });
+              }
+            }}>
+            <input
+              className="input input-bordered input-sm w-full text-right font-mono"
+              name="amount"
+              type="number"
+              min="1000"
+              step="1000"
+              placeholder="Balance đ"
+              aria-label="Gift card balance"
+              required
+            />
+            <button className="btn btn-neutral btn-sm" type="submit">
+              <PiPlus /> Issue
+            </button>
+          </form>
+          <div className="mt-3 max-h-44 space-y-1 overflow-y-auto">
+            {(data.giftCards ?? []).map((card) => (
+              <div
+                key={card.id}
+                className="flex items-center justify-between text-sm">
+                <span className="font-mono font-bold">{card.code}</span>
+                <span
+                  className={cx(
+                    'font-mono',
+                    card.balance === 0
+                      ? 'text-base-content/40 line-through'
+                      : 'font-bold'
+                  )}>
+                  {formatVnd(card.balance)}
+                </span>
+              </div>
+            ))}
+            {(data.giftCards ?? []).length === 0 ? (
+              <p className="text-base-content/40 text-sm">No cards issued yet.</p>
+            ) : null}
+          </div>
         </Card>
         <div className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-3">
           {data.customers.map((customer) => (
@@ -6720,6 +6860,38 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Refunds by reason</h2>
+            {(() => {
+              const rows = refundsByReason(data.orders);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No refunds recorded.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <div
+                      key={row.reason}
+                      className="flex items-center justify-between gap-2 text-sm">
+                      <span>
+                        {refundReasonLabel(row.reason)}{' '}
+                        <span className="text-base-content/40">
+                          × {row.count}
+                        </span>
+                      </span>
+                      <span className="text-error font-mono font-bold">
+                        {formatVnd(row.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">House account exposure</h2>
             {(() => {
               const rows = tabExposureReport(
@@ -8443,6 +8615,7 @@ const activeTicketCount = data.orders.reduce(
                                 lines: requested,
                                 method: refundMethod,
                                 note: refundNote,
+                                reason: refundReason,
                               }),
                             `Refunded ${formatVnd(amount)}.`
                           );
@@ -8492,9 +8665,22 @@ const activeTicketCount = data.orders.reduce(
                           <option value="bankTransfer">Bank transfer</option>
                           <option value="eWallet">E-wallet</option>
                         </select>
+                        <select
+                          className="select select-bordered select-sm w-full"
+                          aria-label="Refund reason"
+                          value={refundReason}
+                          onChange={(event) =>
+                            setRefundReason(event.target.value)
+                          }>
+                          {REFUND_REASONS.map((reason) => (
+                            <option key={reason} value={reason}>
+                              {refundReasonLabel(reason)}
+                            </option>
+                          ))}
+                        </select>
                         <input
                           className="input input-bordered input-sm w-full"
-                          placeholder="Refund reason"
+                          placeholder="Detail (optional)"
                           value={refundNote}
                           onChange={(event) => setRefundNote(event.target.value)}
                         />

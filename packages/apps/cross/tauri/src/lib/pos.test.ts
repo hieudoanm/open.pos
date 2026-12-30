@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  refundsByReason,
+  seatingMinutes,
+  seatingSeverity,
   customerTabBalance,
   tabExposureReport,
   kitchenAllDayCounts,
@@ -2884,5 +2887,63 @@ describe('delivery fee totals', () => {
     const base = calculateOrderTotals(completed);
     const withFee = calculateOrderTotals({ ...completed, deliveryFee: 25000 });
     expect(withFee.total - base.total).toBe(25000);
+  });
+});
+
+describe('refundsByReason', () => {
+  it('aggregates refunds per reason with uncategorized fallback', () => {
+    const base = {
+      ...completed,
+      refunds: [
+        {
+          id: 'r1',
+          lines: [],
+          method: 'cash' as const,
+          amount: 30000,
+          note: '',
+          createdAt: '2025-01-01T00:00:00Z',
+          reason: 'wrongOrder',
+        },
+        {
+          id: 'r2',
+          lines: [],
+          method: 'cash' as const,
+          amount: 20000,
+          note: '',
+          createdAt: '2025-01-02T00:00:00Z',
+          reason: 'wrongOrder',
+        },
+        {
+          id: 'r3',
+          lines: [],
+          method: 'card' as const,
+          amount: 10000,
+          note: '',
+          createdAt: '2025-01-03T00:00:00Z',
+        },
+      ],
+    };
+    const rows = refundsByReason([base]);
+    expect(rows).toHaveLength(2);
+    const wrong = rows.find((row) => row.reason === 'wrongOrder')!;
+    expect(wrong.count).toBe(2);
+    expect(wrong.amount).toBe(50000);
+    expect(rows[0].reason).toBe('wrongOrder');
+    expect(rows.some((row) => row.reason === 'uncategorized')).toBe(true);
+  });
+});
+
+describe('seatingSeverity + seatingMinutes', () => {
+  it('classifies seating duration thresholds', () => {
+    expect(seatingSeverity(30)).toBe('normal');
+    expect(seatingSeverity(60)).toBe('normal');
+    expect(seatingSeverity(61)).toBe('warning');
+    expect(seatingSeverity(91)).toBe('critical');
+  });
+
+  it('computes occupied minutes from the order open time', () => {
+    const openedAt = new Date(Date.now() - 45 * 60000).toISOString();
+    expect(seatingMinutes({ ...active, openedAt }, new Date())).toBe(45);
+    expect(seatingMinutes(undefined, new Date())).toBe(0);
   });
 });

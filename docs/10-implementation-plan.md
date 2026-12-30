@@ -140,3 +140,6 @@
 103. ~~house accounts~~ (done: on-account payment method requiring a customer, tab settlement workflow, exposure report with aging)
 104. ~~kitchen all-day counts~~ (done: aggregated open-production quantities per item per station above the kitchen board)
 105. ~~delivery zones~~ (done: per-zone flat fees in settings, snapshotted onto delivery orders, itemized on receipts and in totals)
+106. ~~refund reason capture~~ (done: mandatory categorized reasons on refunds with a refunds-by-reason loss-control breakdown)
+107. ~~seating duration alerts~~ (done: color-coded occupancy times, long-seating warnings at 60/90 minutes with an overtime summary strip)
+108. ~~gift cards~~ (done: stored-value issuance with generated codes, balance-debiting redemption as a payment method)
