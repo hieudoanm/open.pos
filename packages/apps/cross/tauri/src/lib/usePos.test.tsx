@@ -1766,3 +1766,74 @@ describe('split checks and floor plan', () => {
     expect(moved.posY).toBe(66);
   });
 });
+
+describe('reservation deposits', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('validates deposit amount and applies it as a payment when seated', async () => {
+    const { result } = await setup();
+    const tableId = result.current.data.tables.find(
+      (table) => !table.activeOrderId
+    )!.id;
+    expect(() =>
+      act(() =>
+        result.current.createReservation({
+          customerName: 'Dep Negative',
+          phone: '',
+          partySize: 2,
+          startsAt: new Date().toISOString(),
+          tableId,
+          note: '',
+          depositAmount: -100,
+        })
+      )
+    ).toThrow('Deposit cannot be negative.');
+
+    let reservationId = '';
+    act(() => {
+      reservationId = result.current.createReservation({
+        customerName: 'Deposit Guest',
+        phone: '0909',
+        partySize: 4,
+        startsAt: new Date().toISOString(),
+        tableId,
+        note: '',
+        depositAmount: 200_000,
+        depositMethod: 'bankTransfer',
+      });
+    });
+    let orderId = '';
+    act(() => {
+      orderId = result.current.seatReservation(reservationId);
+    });
+    const order = result.current.data.orders.find((o) => o.id === orderId)!;
+    expect(order.payments).toHaveLength(1);
+    expect(order.payments[0]!.amount).toBe(200_000);
+    expect(order.payments[0]!.method).toBe('bankTransfer');
+
+    // reservation without deposit seats cleanly with no payments
+    const table2 = result.current.data.tables.find(
+      (table) => !table.activeOrderId && table.id !== tableId
+    )!;
+    let plainId = '';
+    act(() => {
+      plainId = result.current.createReservation({
+        customerName: 'No Deposit',
+        phone: '',
+        partySize: 2,
+        startsAt: new Date().toISOString(),
+        tableId: table2.id,
+        note: '',
+      });
+    });
+    let plainOrderId = '';
+    act(() => {
+      plainOrderId = result.current.seatReservation(plainId);
+    });
+    expect(
+      result.current.data.orders.find((o) => o.id === plainOrderId)!.payments
+    ).toHaveLength(0);
+  });
+});

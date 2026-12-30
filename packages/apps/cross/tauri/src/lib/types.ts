@@ -169,6 +169,8 @@ export interface Reservation {
   tableId?: string;
   status: 'booked' | 'seated' | 'completed' | 'cancelled';
   note: string;
+  depositAmount?: number;
+  depositMethod?: PaymentMethod;
 }
 
 export type StockMovementType =

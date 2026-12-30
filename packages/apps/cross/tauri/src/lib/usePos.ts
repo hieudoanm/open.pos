@@ -2166,6 +2166,12 @@ export function usePos(): PosState {
       if (!input.customerName.trim())
         throw new Error('Customer name is required.');
       if (input.partySize <= 0) throw new Error('Party size must be positive.');
+      if (
+        input.depositAmount !== undefined &&
+        (!Number.isFinite(input.depositAmount) || input.depositAmount < 0)
+      ) {
+        throw new Error('Deposit cannot be negative.');
+      }
       const reservation: Reservation = {
         ...input,
         id: makeId('res'),
@@ -2198,6 +2204,22 @@ export function usePos(): PosState {
       });
       setData((current) => ({
         ...current,
+        orders: current.orders.map((order) => {
+          if (
+            order.id !== orderId ||
+            !reservation.depositAmount ||
+            reservation.depositAmount <= 0
+          ) {
+            return order;
+          }
+          const payment: Payment = {
+            id: makeId('payment'),
+            method: reservation.depositMethod ?? 'cash',
+            amount: reservation.depositAmount,
+            tenderedAt: new Date().toISOString(),
+          };
+          return { ...order, payments: [payment] };
+        }),
         reservations: current.reservations.map((candidate) =>
           candidate.id === reservationId
             ? { ...candidate, status: 'seated' as const }

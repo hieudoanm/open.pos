@@ -64,6 +64,7 @@ import {
   topMenuItems,
 } from '@/lib/pos';
 import { usePos } from '@/lib/usePos';
+import CustomerDisplay from '@/components/CustomerDisplay';
 import {
   decryptWorkspaceJson,
   encryptWorkspaceJson,
@@ -302,6 +303,12 @@ function formatTime(value: string): string {
 export default function PosApp() {
   const pos = usePos();
   const { data } = pos;
+  const [displayMode, setDisplayMode] = useState(false);
+  useEffect(() => {
+    setDisplayMode(
+      new URLSearchParams(window.location.search).has('display')
+    );
+  }, []);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
@@ -383,6 +390,9 @@ export default function PosApp() {
   const [transferLocation, setTransferLocation] = useState('');
   const [transferNote, setTransferNote] = useState('');
   const [redeemPoints, setRedeemPoints] = useState('');
+  const [reservationDeposit, setReservationDeposit] = useState('');
+  const [reservationDepositMethod, setReservationDepositMethod] =
+    useState<PaymentMethod>('cash');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
   const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy' | 'bundle'>('percent');
@@ -516,6 +526,79 @@ export default function PosApp() {
       });
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (receiptOrderId) setReceiptOrderId(null);
+        else if (ticketOrderId) setTicketOrderId(null);
+        else if (refundTargetId) setRefundTargetId(null);
+        else if (customizingItemId) setCustomizingItemId(null);
+        else if (operatorModalOpen) setOperatorModalOpen(false);
+        else if (zReportShiftId) setZReportShiftId(null);
+        return;
+      }
+      if (activeModule !== 'pos' || !selectedOrder) return;
+      if (receiptOrderId || ticketOrderId || refundTargetId || customizingItemId)
+        return;
+      const key = event.key.toLowerCase();
+      if (key === 's' && !event.metaKey && !event.ctrlKey) {
+        if (
+          selectedOrder.lines.some(
+            (line) => line.status === 'queued' && !line.held
+          )
+        ) {
+          event.preventDefault();
+          run(() => pos.sendOrder(selectedOrder.id), 'Order sent to kitchen.');
+        }
+      } else if (key === 'f') {
+        if (
+          selectedOrder.lines.some(
+            (line) => line.status === 'queued' && line.held
+          )
+        ) {
+          event.preventDefault();
+          run(
+            () => pos.fireHeldLines(selectedOrder.id),
+            'Held courses fired to the kitchen.'
+          );
+        }
+      } else if (key === 't') {
+        if (selectedOrder.lines.length > 0) {
+          event.preventDefault();
+          setTicketOrderId(selectedOrder.id);
+        }
+      } else if (key === 'x') {
+        event.preventDefault();
+        const balance = calculateOrderTotals(
+          selectedOrder,
+          applicablePromotions(data.promotions ?? [], selectedOrder.channel, now)
+        ).balance;
+        setPaymentAmount(String(Math.max(0, balance)));
+      } else if (key === 'p') {
+        const input = document.querySelector<HTMLInputElement>(
+          'input[aria-label="Payment amount"]'
+        );
+        if (input) {
+          event.preventDefault();
+          input.focus();
+          input.select();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const changeTheme = (next: 'light' | 'dark') => {
     setTheme(next);
@@ -961,6 +1044,11 @@ export default function PosApp() {
                     }`
                   : 'No active order selected'}
               </p>
+              {selectedOrder ? (
+                <p className="text-base-content/35 mt-1 text-[10px] font-mono">
+                  s send · f fire · t ticket · x exact · p payment · esc close
+                </p>
+              ) : null}
             </div>
             {selectedOrder ? (
               <span
@@ -3424,12 +3512,17 @@ export default function PosApp() {
             startsAt: new Date(reservationStartsAt).toISOString(),
             tableId: reservationTableId || undefined,
             note: reservationNote,
+            depositAmount: Number(reservationDeposit) || undefined,
+            depositMethod: Number(reservationDeposit)
+              ? reservationDepositMethod
+              : undefined,
           }),
         'Reservation created.'
       );
       setReservationCustomerName('');
       setReservationPhone('');
       setReservationNote('');
+      setReservationDeposit('');
     };
     return (
       <div className="grid gap-5 xl:grid-cols-[380px_1fr]">
@@ -3486,6 +3579,31 @@ export default function PosApp() {
               value={reservationNote}
               onChange={(event) => setReservationNote(event.target.value)}
             />
+            <div className="grid grid-cols-[1fr_130px] gap-2">
+              <input
+                className="input input-bordered input-sm"
+                type="number"
+                min="0"
+                placeholder="Deposit amount (optional)"
+                value={reservationDeposit}
+                onChange={(event) => setReservationDeposit(event.target.value)}
+              />
+              <select
+                className="select select-bordered select-sm"
+                aria-label="Deposit payment method"
+                value={reservationDepositMethod}
+                disabled={!Number(reservationDeposit)}
+                onChange={(event) =>
+                  setReservationDepositMethod(
+                    event.target.value as PaymentMethod
+                  )
+                }>
+                <option value="cash">Cash</option>
+                <option value="card">Card</option>
+                <option value="bankTransfer">Bank transfer</option>
+                <option value="eWallet">E-wallet</option>
+              </select>
+            </div>
             <button className="btn btn-primary btn-sm w-full" type="submit">
               Create reservation
             </button>
@@ -3515,6 +3633,11 @@ export default function PosApp() {
                       <div className="text-base-content/45 text-xs">
                         {reservation.phone}
                       </div>
+                      {reservation.depositAmount ? (
+                        <div className="text-success text-xs">
+                          Deposit {formatVnd(reservation.depositAmount)}
+                        </div>
+                      ) : null}
                     </td>
                     <td>{formatTime(reservation.startsAt)}</td>
                     <td>{reservation.partySize}</td>
@@ -4807,6 +4930,10 @@ export default function PosApp() {
                         : activeModule === 'reports'
                           ? renderReportsScreen()
                           : renderSettingsScreen();
+
+  if (displayMode) {
+    return <CustomerDisplay />;
+  }
 
   if (!pos.hydrated) {
     return <LoadingSkeleton />;
