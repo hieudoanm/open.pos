@@ -597,6 +597,47 @@ export function prepTimeByStation(
     });
 }
 
+export function kitchenTicketLines(
+  order: Order
+): Array<{ station: KitchenStation; lines: OrderLine[] }> {
+  const stations: KitchenStation[] = ['hotKitchen', 'coldKitchen', 'bar', 'pass'];
+  return stations
+    .map((station) => ({
+      station,
+      lines: order.lines.filter(
+        (line) =>
+          line.station === station &&
+          line.status !== 'cancelled' &&
+          !line.held
+      ),
+    }))
+    .filter((group) => group.lines.length > 0);
+}
+
+export function dailySalesTrend(
+  orders: Order[],
+  days: number,
+  now: Date = new Date()
+): Array<{ date: string; total: number; count: number }> {
+  const result: Array<{ date: string; total: number; count: number }> = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const day = new Date(now);
+    day.setDate(day.getDate() - offset);
+    const key = day.toISOString().slice(0, 10);
+    result.push({ date: key, total: 0, count: 0 });
+  }
+  const byDate = new Map(result.map((row) => [row.date, row]));
+  for (const order of orders) {
+    if (order.status !== 'completed' || !order.closedAt) continue;
+    const key = order.closedAt.slice(0, 10);
+    const row = byDate.get(key);
+    if (!row) continue;
+    row.total += calculateOrderTotals(order).total;
+    row.count += 1;
+  }
+  return result;
+}
+
 export function isWorkspaceData(value: unknown): value is WorkspaceData {
   if (!isRecord(value)) return false;
   return (

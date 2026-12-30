@@ -91,6 +91,7 @@ export interface OrderLine {
   status: LineStatus;
   sentAt?: string;
   readyAt?: string;
+  held?: boolean;
   discountAmount?: number;
   cancelReason?: string;
 }

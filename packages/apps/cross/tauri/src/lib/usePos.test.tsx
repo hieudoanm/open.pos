@@ -1471,3 +1471,50 @@ describe('cash events and refunds', () => {
     ).toThrow('Only completed orders can be refunded.');
   });
 });
+
+describe('hold and fire courses', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('keeps held lines out of kitchen until fired', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'dineIn', tableId: 'table-a1' });
+    });
+    act(() => result.current.addLine(orderId, 'menu-flan', 1, [], ''));
+    act(() => result.current.addLine(orderId, 'menu-flan', 1, [], 'dessert after mains', true));
+
+    const order = result.current.data.orders.find((o) => o.id === orderId)!;
+    const heldLine = order.lines.find((line) => line.held)!;
+    expect(heldLine.status).toBe('queued');
+    expect(heldLine.note).toBe('dessert after mains');
+
+    // sendOrder fires only the non-held line
+    act(() => result.current.sendOrder(orderId));
+    const afterSend = result.current.data.orders.find((o) => o.id === orderId)!;
+    const normal = afterSend.lines.find((line) => !line.held)!;
+    const held = afterSend.lines.find((line) => line.held)!;
+    expect(normal.status).toBe('sent');
+    expect(held.status).toBe('queued');
+
+    // sending again with nothing new queued errors
+    expect(() => act(() => result.current.sendOrder(orderId))).toThrow(
+      'no queued items'
+    );
+
+    // fire the held course
+    act(() => result.current.fireHeldLines(orderId));
+    const fired = result.current.data.orders.find((o) => o.id === orderId)!;
+    const firedLine = fired.lines.find((line) => line.id === held.id)!;
+    expect(firedLine.held).toBeUndefined();
+    expect(firedLine.status).toBe('sent');
+    expect(firedLine.sentAt).toBeTruthy();
+
+    // nothing left to fire
+    expect(() => act(() => result.current.fireHeldLines(orderId))).toThrow(
+      'no held items'
+    );
+  });
+});

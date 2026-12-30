@@ -82,8 +82,10 @@ export interface PosState {
     menuItemId: string,
     quantity: number,
     modifierIds?: string[],
-    note?: string
+    note?: string,
+    held?: boolean
   ) => void;
+  fireHeldLines: (orderId: string) => void;
   updateLineQuantity: (
     orderId: string,
     lineId: string,
@@ -411,7 +413,8 @@ export function usePos(): PosState {
       menuItemId: string,
       quantity: number,
       modifierIds: string[] = [],
-      note = ''
+      note = '',
+      held = false
     ) => {
       const order = requireActiveOrder(data, orderId);
       const item = data.menuItems.find(
@@ -435,6 +438,7 @@ export function usePos(): PosState {
         modifiers,
         note,
         status: 'queued' as const,
+        held: held || undefined,
       };
       setData((current) => ({
         ...current,
@@ -501,10 +505,49 @@ export function usePos(): PosState {
     [data]
   );
 
+  const fireHeldLines = useCallback(
+    (orderId: string) => {
+      const order = requireActiveOrder(data, orderId);
+      if (
+        !order.lines.some((line) => line.status === 'queued' && line.held)
+      ) {
+        throw new Error('There are no held items to fire.');
+      }
+      const errors = validateOrder(order, data.menuItems);
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      setData((current) => {
+        const next = {
+          ...current,
+          orders: current.orders.map((candidate) => {
+            if (candidate.id !== orderId) return candidate;
+            const moved = {
+              ...candidate,
+              lines: candidate.lines.map((line) =>
+                line.status === 'queued' && line.held
+                  ? {
+                      ...line,
+                      held: undefined,
+                      status: 'sent' as LineStatus,
+                      sentAt: line.sentAt ?? new Date().toISOString(),
+                    }
+                  : line
+              ),
+            };
+            return { ...moved, status: deriveOrderStatus(moved) };
+          }),
+        };
+        return { ...next, tables: syncTables(next) };
+      });
+    },
+    [data]
+  );
+
   const sendOrder = useCallback(
     (orderId: string) => {
       const order = requireActiveOrder(data, orderId);
-      if (!order.lines.some((line) => line.status === 'queued')) {
+      if (
+        !order.lines.some((line) => line.status === 'queued' && !line.held)
+      ) {
         throw new Error('There are no queued items to send.');
       }
       const errors = validateOrder(order, data.menuItems);
@@ -517,7 +560,7 @@ export function usePos(): PosState {
             const moved = {
               ...candidate,
               lines: candidate.lines.map((line) =>
-                line.status === 'queued'
+                line.status === 'queued' && !line.held
                   ? {
                       ...line,
                       status: 'sent' as LineStatus,
@@ -2033,6 +2076,7 @@ export function usePos(): PosState {
     cancelPurchaseOrder,
     recordCashEvent,
     refundOrder,
+    fireHeldLines,
     createCustomer,
     createCategory,
     createMenuItem,

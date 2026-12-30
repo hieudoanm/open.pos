@@ -49,6 +49,8 @@ import {
   openKitchenLines,
   paymentLabel,
   paymentTotals,
+  dailySalesTrend,
+  kitchenTicketLines,
   prepTimeByStation,
   purchaseOrderOutstanding,
   refundAmountForLines,
@@ -330,6 +332,8 @@ export default function PosApp() {
   const [customQuantity, setCustomQuantity] = useState('1');
   const [customModifierIds, setCustomModifierIds] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
+  const [customHeld, setCustomHeld] = useState(false);
+  const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerNote, setCustomerNote] = useState('');
@@ -602,6 +606,7 @@ export default function PosApp() {
     setCustomQuantity('1');
     setCustomModifierIds(defaultModifierIds(item, data));
     setCustomNote('');
+    setCustomHeld(false);
   };
 
   const addCustomizedLine = () => {
@@ -612,7 +617,8 @@ export default function PosApp() {
         customizingItem.id,
         Number(customQuantity) || 1,
         customModifierIds,
-        customNote
+        customNote,
+        customHeld
       );
       setCustomizingItemId(null);
     }, `${customizingItem.name} added.`);
@@ -975,6 +981,11 @@ export default function PosApp() {
                         )}>
                         {line.status}
                       </span>
+                      {line.held ? (
+                        <span className="badge badge-warning badge-sm">
+                          held
+                        </span>
+                      ) : null}
                     </div>
                     {line.status === 'queued' ? (
                       <label className="mt-2 flex items-center gap-2">
@@ -1299,6 +1310,26 @@ export default function PosApp() {
                     )
                   }>
                   <PiBell /> Send kitchen
+                </button>
+                {selectedOrder.lines.some(
+                  (line) => line.status === 'queued' && line.held
+                ) ? (
+                  <button
+                    className="btn btn-warning btn-sm"
+                    onClick={() =>
+                      run(
+                        () => pos.fireHeldLines(selectedOrder.id),
+                        'Held courses fired to the kitchen.'
+                      )
+                    }>
+                    <PiBell /> Fire held
+                  </button>
+                ) : null}
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={selectedOrder.lines.length === 0}
+                  onClick={() => setTicketOrderId(selectedOrder.id)}>
+                  <PiPrinter /> Ticket
                 </button>
                 <button
                   className="btn btn-primary btn-sm"
@@ -3776,6 +3807,42 @@ export default function PosApp() {
             </div>
           </Card>
         </div>
+        <Card>
+          <h2 className="text-lg font-black">Sales — last 14 days</h2>
+          {(() => {
+            const trend = dailySalesTrend(data.orders, 14);
+            const max = Math.max(...trend.map((row) => row.total), 1);
+            const totalSales = trend.reduce((sum, row) => sum + row.total, 0);
+            if (totalSales === 0) {
+              return (
+                <p className="text-base-content/50 mt-4 text-sm">
+                  No completed sales in the last 14 days.
+                </p>
+              );
+            }
+            return (
+              <div className="mt-4 flex h-36 items-end gap-1">
+                {trend.map((row) => (
+                  <div
+                    key={row.date}
+                    className="group relative flex-1"
+                    title={`${row.date}: ${formatVnd(row.total)} · ${row.count} order(s)`}>
+                    <div
+                      className="bg-neutral/80 group-hover:bg-neutral w-full rounded-t"
+                      style={{
+                        height: `${Math.max((row.total / max) * 100, row.total > 0 ? 4 : 1)}%`,
+                        minHeight: row.total > 0 ? '4px' : '1px',
+                      }}
+                    />
+                    <span className="text-base-content/40 mt-1 block rotate-45 font-mono text-[9px]">
+                      {row.date.slice(5)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </Card>
         <div className="grid gap-5 lg:grid-cols-2">
           <Card>
             <h2 className="text-lg font-black">Kitchen prep time</h2>
@@ -4606,6 +4673,90 @@ export default function PosApp() {
           </nav>
         </div>
       ) : null}
+      {ticketOrderId
+        ? (() => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === ticketOrderId
+            );
+            if (!order) return null;
+            const groups = kitchenTicketLines(order);
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close kitchen ticket"
+                  onClick={() => setTicketOrderId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                  <div className="card-body">
+                    <div className="text-center">
+                      <h2 className="text-xl font-black">Kitchen ticket</h2>
+                      <p className="font-mono text-sm font-bold">
+                        {order.number}
+                      </p>
+                      <p className="text-base-content/50 font-mono text-xs">
+                        {formatTime(order.openedAt)} ·{' '}
+                        {CHANNEL_LABELS[order.channel]}
+                        {order.tableId
+                          ? ` · ${data.tables.find((table) => table.id === order.tableId)?.label ?? ''}`
+                          : ''}
+                      </p>
+                    </div>
+                    {groups.length === 0 ? (
+                      <p className="text-base-content/50 mt-4 text-center text-sm">
+                        No production items on this check.
+                      </p>
+                    ) : (
+                      groups.map((group) => (
+                        <div
+                          key={group.station}
+                          className="border-base-300 mt-4 border-t border-dashed pt-3">
+                          <h3 className="text-sm font-black uppercase tracking-wide">
+                            {stationLabel(group.station)}
+                          </h3>
+                          <div className="mt-2 space-y-2">
+                            {group.lines.map((line) => (
+                              <div key={line.id} className="text-sm">
+                                <div className="flex justify-between gap-2">
+                                  <span className="font-bold">
+                                    {line.quantity} × {line.name}
+                                  </span>
+                                  <span className="text-base-content/40 font-mono text-xs">
+                                    {line.status}
+                                  </span>
+                                </div>
+                                {line.modifiers.length > 0 || line.note ? (
+                                  <p className="text-base-content/55 text-xs">
+                                    {line.modifiers
+                                      .map((modifier) => modifier.name)
+                                      .join(' · ')}
+                                    {line.note ? ` · ${line.note}` : ''}
+                                  </p>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    <div className="mt-5 grid grid-cols-2 gap-2">
+                      <button
+                        className="btn btn-outline btn-sm"
+                        onClick={() => window.print()}>
+                        <PiPrinter /> Print
+                      </button>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setTicketOrderId(null)}>
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {refundTargetId
         ? (() => {
             const order = data.orders.find(
@@ -5100,11 +5251,20 @@ export default function PosApp() {
                   onChange={(event) => setCustomNote(event.target.value)}
                 />
               </label>
+              <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="checkbox checkbox-sm"
+                  checked={customHeld}
+                  onChange={(event) => setCustomHeld(event.target.checked)}
+                />
+                Hold — fire this course later
+              </label>
               <button
                 className="btn btn-primary mt-5"
                 disabled={!selectedOrder}
                 onClick={addCustomizedLine}>
-                Add to check
+                {customHeld ? 'Add as held' : 'Add to check'}
               </button>
             </div>
           </div>

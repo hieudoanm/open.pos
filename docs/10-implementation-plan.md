@@ -55,6 +55,9 @@
 26. ~~order refunds~~ (done: proportional money-back, negative tenders,
     recipe restock, loyalty reversal)
 27. ~~low-stock purchasing~~ (done: one-click draft lines from reorder alerts)
+28. ~~kitchen tickets~~ (done: printable per-station production tickets)
+29. ~~hold and fire~~ (done: held courses invisible to kitchen until fired)
+30. ~~sales trend~~ (done: 14-day net sales chart in reports)
 
 ## Next vertical slices
 

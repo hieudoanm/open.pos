@@ -32,6 +32,8 @@ import {
   usageMovements,
   validateOrder,
   prepTimeByStation,
+  dailySalesTrend,
+  kitchenTicketLines,
   refundAmountForLines,
   refundableQuantity,
   derivePurchaseOrderStatus,
@@ -865,5 +867,91 @@ describe('refund math and cash-aware shift metrics', () => {
     expect(metrics.payIns).toBe(10_000);
     expect(metrics.payOuts).toBe(30_000);
     expect(metrics.refunds).toBe(0);
+  });
+});
+
+describe('kitchen tickets and sales trend', () => {
+  it('groups ticket lines by station excluding held and cancelled', () => {
+    const base = {
+      id: 'o1',
+      number: 'POS-1',
+      channel: 'dineIn' as const,
+      status: 'sent' as const,
+      discountAmount: 0,
+      serviceChargeRate: 0,
+      payments: [],
+      openedAt: '2027-01-01T10:00:00.000Z',
+    };
+    const line = {
+      id: 'l1',
+      menuItemId: 'm1',
+      name: 'Pho',
+      station: 'hotKitchen' as const,
+      quantity: 1,
+      unitPrice: 1000,
+      vatRate: 8,
+      modifiers: [],
+      note: '',
+      status: 'sent' as const,
+    };
+    const order = {
+      ...base,
+      lines: [
+        line,
+        { ...line, id: 'l2', station: 'bar' as const },
+        { ...line, id: 'l3', station: 'bar' as const, held: true },
+        { ...line, id: 'l4', station: 'bar' as const, status: 'cancelled' as const },
+      ],
+    };
+    const groups = kitchenTicketLines(order);
+    expect(groups).toHaveLength(2);
+    const bar = groups.find((group) => group.station === 'bar')!;
+    expect(bar.lines).toHaveLength(1);
+    expect(bar.lines[0]!.id).toBe('l2');
+    expect(kitchenTicketLines({ ...order, lines: [] })).toHaveLength(0);
+  });
+
+  it('buckets completed sales by day', () => {
+    const today = new Date('2027-01-15T12:00:00.000Z');
+    const make = (id: string, closedAt: string, price: number) => ({
+      id,
+      number: id,
+      channel: 'takeaway' as const,
+      status: 'completed' as const,
+      lines: [
+        {
+          id: `${id}-l`,
+          menuItemId: 'm1',
+          name: 'X',
+          station: 'bar' as const,
+          quantity: 1,
+          unitPrice: price,
+          vatRate: 0,
+          modifiers: [],
+          note: '',
+          status: 'served' as const,
+        },
+      ],
+      discountAmount: 0,
+      serviceChargeRate: 0,
+      payments: [],
+      openedAt: closedAt,
+      closedAt,
+    });
+    const orders = [
+      make('a', '2027-01-15T09:00:00.000Z', 10_000),
+      make('b', '2027-01-15T10:00:00.000Z', 5_000),
+      make('c', '2027-01-14T10:00:00.000Z', 7_000),
+      make('old', '2027-01-01T10:00:00.000Z', 99_000),
+      { ...make('open', '2027-01-15T11:00:00.000Z', 50_000), status: 'open' as const },
+    ];
+    const trend = dailySalesTrend(orders as never, 14, today);
+    expect(trend).toHaveLength(14);
+    const todayRow = trend.find((row) => row.date === '2027-01-15')!;
+    expect(todayRow.total).toBe(15_000);
+    expect(todayRow.count).toBe(2);
+    const yesterdayRow = trend.find((row) => row.date === '2027-01-14')!;
+    expect(yesterdayRow.total).toBe(7_000);
+    expect(trend.every((row) => row.date !== '2027-01-01')).toBe(true);
   });
 });
