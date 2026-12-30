@@ -117,7 +117,7 @@ export interface PosState {
   toggleStaff: (staffId: string) => void;
   createPromotion: (input: {
     name: string;
-    kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
+    kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
     value: number;
     channel?: OrderChannel;
     availableFrom?: string;
@@ -126,6 +126,7 @@ export interface PosState {
     buyQuantity?: number;
     getQuantity?: number;
     bundleSkus?: string[];
+    targetCategoryId?: string;
   }) => string;
   togglePromotion: (promotionId: string) => void;
   cancelOrder: (orderId: string, reason?: string) => void;
@@ -450,6 +451,7 @@ export function usePos(): PosState {
         id: makeId('line'),
         menuItemId,
         sku: item.sku,
+        categoryId: item.categoryId,
         name: item.name,
         station: item.station,
         quantity,
@@ -909,7 +911,7 @@ export function usePos(): PosState {
   const createPromotion = useCallback(
     (input: {
       name: string;
-      kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
+      kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
       value: number;
       channel?: OrderChannel;
       availableFrom?: string;
@@ -918,6 +920,7 @@ export function usePos(): PosState {
       buyQuantity?: number;
       getQuantity?: number;
       bundleSkus?: string[];
+      targetCategoryId?: string;
     }) => {
       if (!input.name.trim()) throw new Error('Promotion name is required.');
       if (input.kind === 'bundle') {
@@ -950,6 +953,36 @@ export function usePos(): PosState {
         if (!input.getQuantity || input.getQuantity <= 0) {
           throw new Error('Free quantity must be positive.');
         }
+      } else if (input.kind === 'categoryPercent') {
+        if (!input.targetCategoryId) {
+          throw new Error('Category promotions need a target category.');
+        }
+        if (
+          !data.categories.some(
+            (category) => category.id === input.targetCategoryId
+          )
+        ) {
+          throw new Error('Unknown category.');
+        }
+        if (
+          !Number.isFinite(input.value) ||
+          input.value <= 0 ||
+          input.value > 100
+        ) {
+          throw new Error('Category percent must be between 1 and 100.');
+        }
+      } else if (input.kind === 'cheapestFree') {
+        if (!input.buyQuantity || input.buyQuantity <= 0) {
+          throw new Error('Buy quantity must be positive.');
+        }
+        if (
+          input.targetCategoryId &&
+          !data.categories.some(
+            (category) => category.id === input.targetCategoryId
+          )
+        ) {
+          throw new Error('Unknown category.');
+        }
       } else if (!Number.isFinite(input.value) || input.value <= 0) {
         throw new Error('Promotion value must be positive.');
       }
@@ -974,11 +1007,18 @@ export function usePos(): PosState {
           input.kind === 'bxgy'
             ? input.targetSku!.trim().toUpperCase()
             : undefined,
-        buyQuantity: input.kind === 'bxgy' ? input.buyQuantity : undefined,
         getQuantity: input.kind === 'bxgy' ? input.getQuantity : undefined,
         bundleSkus:
           input.kind === 'bundle'
             ? (input.bundleSkus ?? []).map((sku) => sku.toUpperCase())
+            : undefined,
+        targetCategoryId:
+          input.kind === 'categoryPercent' || input.kind === 'cheapestFree'
+            ? input.targetCategoryId || undefined
+            : undefined,
+        buyQuantity:
+          input.kind === 'bxgy' || input.kind === 'cheapestFree'
+            ? input.buyQuantity
             : undefined,
       };
       setData((current) => ({
@@ -2160,6 +2200,7 @@ export function usePos(): PosState {
           id: makeId('line'),
           menuItemId: item.id,
           sku: item.sku,
+          categoryId: item.categoryId,
           name: item.name,
           quantity,
           unitPrice: item.price,

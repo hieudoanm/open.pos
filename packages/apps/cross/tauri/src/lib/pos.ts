@@ -104,6 +104,36 @@ export function calculateOrderTotals(
               const savingPerSet = normalSum - promotion.value;
               if (savingPerSet <= 0) continue;
               raw = sets * savingPerSet;
+            } else if (promotion.kind === 'categoryPercent') {
+              const categoryId = promotion.targetCategoryId;
+              if (!categoryId) continue;
+              const eligible = netAfterLine.reduce(
+                (sum, net, index) =>
+                  activeLines[index].categoryId === categoryId
+                    ? sum + net
+                    : sum,
+                0
+              );
+              if (eligible <= 0) continue;
+              raw = Math.round((eligible * promotion.value) / 100);
+            } else if (promotion.kind === 'cheapestFree') {
+              const buy = promotion.buyQuantity ?? 0;
+              if (buy <= 0) continue;
+              const eligible = activeLines.filter(
+                (line) =>
+                  !promotion.targetCategoryId ||
+                  line.categoryId === promotion.targetCategoryId
+              );
+              const units = eligible.reduce(
+                (sum, line) => sum + line.quantity,
+                0
+              );
+              const freeUnits = Math.floor(units / (buy + 1));
+              if (freeUnits === 0 || eligible.length === 0) continue;
+              const cheapest = Math.min(
+                ...eligible.map((line) => line.unitPrice)
+              );
+              raw = freeUnits * cheapest;
             } else {
               const target = promotion.targetSku?.toUpperCase();
               const buy = promotion.buyQuantity ?? 0;
@@ -1100,4 +1130,78 @@ export function buildLossReport(data: WorkspaceData): LossReport {
     refundCount,
     voidedLineCount,
   };
+}
+
+function csvCell(value: string | number): string {
+  const text = String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function toCsv(rows: (string | number)[][]): string {
+  return rows.map((row) => row.map(csvCell).join(',')).join('\n');
+}
+
+export function itemsReportCsv(data: WorkspaceData): string {
+  const rows = marginReport(data.orders, data.menuItems, data.ingredients);
+  return toCsv([
+    ['Item', 'SKU', 'Quantity', 'Revenue', 'Cost', 'Margin'],
+    ...rows.map((row) => [
+      row.name,
+      data.menuItems.find((item) => item.id === row.menuItemId)?.sku ?? '',
+      row.quantity,
+      row.revenue,
+      row.cost,
+      row.margin,
+    ]),
+  ]);
+}
+
+export function ordersReportCsv(data: WorkspaceData): string {
+  return toCsv([
+    [
+      'Number',
+      'Channel',
+      'Status',
+      'Opened',
+      'Closed',
+      'Subtotal',
+      'Discount',
+      'Service charge',
+      'VAT',
+      'Total',
+      'Paid',
+    ],
+    ...data.orders.map((order) => {
+      const totals = calculateOrderTotals(order);
+      return [
+        order.number,
+        order.channel,
+        order.status,
+        order.openedAt,
+        order.closedAt ?? '',
+        totals.subtotal,
+        totals.discount,
+        totals.serviceCharge,
+        totals.vat,
+        totals.total,
+        totals.paid,
+      ];
+    }),
+  ]);
+}
+
+export function movementsReportCsv(data: WorkspaceData): string {
+  return toCsv([
+    ['When', 'Ingredient', 'Type', 'Quantity', 'Reference', 'Note'],
+    ...data.stockMovements.map((movement) => [
+      movement.createdAt,
+      data.ingredients.find(
+        (ingredient) => ingredient.id === movement.ingredientId
+      )?.name ?? movement.ingredientId,
+      movement.type,
+      movement.quantity,
+      movement.reference,
+      movement.note,
+    ]),
+  ]);
 }

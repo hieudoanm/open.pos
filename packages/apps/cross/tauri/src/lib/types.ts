@@ -82,6 +82,7 @@ export interface OrderLine {
   id: string;
   menuItemId: string;
   sku?: string;
+  categoryId?: string;
   name: string;
   station: KitchenStation;
   quantity: number;
@@ -252,7 +253,7 @@ export interface WorkspaceData {
 export interface Promotion {
   id: string;
   name: string;
-  kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
+  kind: 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree';
   value: number;
   channel?: OrderChannel;
   active: boolean;
@@ -262,6 +263,7 @@ export interface Promotion {
   buyQuantity?: number;
   getQuantity?: number;
   bundleSkus?: string[];
+  targetCategoryId?: string;
 }
 
 export interface CashEvent {

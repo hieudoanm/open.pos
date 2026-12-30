@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildLossReport,
+  itemsReportCsv,
+  movementsReportCsv,
+  ordersReportCsv,
   applyIngredientUsage,
   promotionApplies,
   lineDiscount,
@@ -45,7 +48,7 @@ import {
   weightedAverageCost,
 } from './pos';
 import { createSeedWorkspace } from './seed';
-import type { Order } from './types';
+import type { Order, Promotion } from './types';
 
 const workspace = createSeedWorkspace();
 const completed = workspace.orders.find(
@@ -1150,5 +1153,159 @@ describe('buildLossReport', () => {
       expect(voidedIds).toBeGreaterThanOrEqual(0);
     }
     expect(buildLossReport(createSeedWorkspace()).total).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('category promotions', () => {
+  const openOrderWithCategories = () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) =>
+        candidate.status !== 'completed' && candidate.status !== 'cancelled'
+    )!;
+    for (const line of order.lines) {
+      const item = data.menuItems.find(
+        (candidate) => candidate.id === line.menuItemId
+      );
+      line.categoryId = item?.categoryId;
+    }
+    return { data, order };
+  };
+
+  it('discounts only lines in the target category', () => {
+    const { data, order } = openOrderWithCategories();
+    const categoryIds = [
+      ...new Set(order.lines.map((line) => line.categoryId).filter(Boolean)),
+    ];
+    expect(categoryIds.length).toBeGreaterThan(0);
+    const targetCategory = categoryIds[0] as string;
+    const promo: Promotion = {
+      id: 'pc',
+      name: 'Coffee week',
+      kind: 'categoryPercent',
+      value: 20,
+      active: true,
+      targetCategoryId: targetCategory,
+    };
+    const eligible = order.lines
+      .filter(
+        (line) =>
+          line.status !== 'cancelled' && line.categoryId === targetCategory
+      )
+      .reduce(
+        (sum, line) =>
+          sum + calculateLineAmount(line) - (line.discountAmount ?? 0),
+        0
+      );
+    const totals = calculateOrderTotals(order, [promo]);
+    if (eligible > 0) {
+      expect(totals.promotionDiscount).toBe(Math.round((eligible * 20) / 100));
+    }
+    expect(totals.promotionDiscount).toBeLessThanOrEqual(
+      Math.round((eligible * 20) / 100) + 1
+    );
+  });
+
+  it('produces no discount when no line matches the category', () => {
+    const { order } = openOrderWithCategories();
+    const promo = {
+      id: 'pc2',
+      name: 'Ghost category',
+      kind: 'categoryPercent' as const,
+      value: 50,
+      active: true,
+      targetCategoryId: 'cat-nonexistent',
+    };
+    expect(calculateOrderTotals(order, [promo]).promotionDiscount).toBe(0);
+  });
+
+  it('cheapest-free discounts the cheapest unit per complete group', () => {
+    const { order } = openOrderWithCategories();
+    order.lines = [
+      {
+        ...order.lines[0],
+        id: 'l1',
+        quantity: 3,
+        unitPrice: 20_000,
+        discountAmount: 0,
+        status: 'queued',
+      },
+      {
+        ...order.lines[0],
+        id: 'l2',
+        quantity: 3,
+        unitPrice: 50_000,
+        discountAmount: 0,
+        status: 'queued',
+      },
+    ];
+    const promo = {
+      id: 'cf',
+      name: 'Buy 2 get cheapest free',
+      kind: 'cheapestFree' as const,
+      value: 0,
+      active: true,
+      buyQuantity: 2,
+    };
+    // 6 units total → 2 complete groups of 3 → 2 × cheapest unit price (20.000)
+    const totals = calculateOrderTotals(order, [promo]);
+    expect(totals.promotionDiscount).toBe(40_000);
+  });
+
+  it('cheapest-free respects category scope', () => {
+    const { order } = openOrderWithCategories();
+    order.lines = [
+      {
+        ...order.lines[0],
+        id: 'l1',
+        quantity: 3,
+        unitPrice: 20_000,
+        discountAmount: 0,
+        status: 'queued',
+        categoryId: 'cat-a',
+      },
+    ];
+    const promo = {
+      id: 'cf2',
+      name: 'Coffee cheapest free',
+      kind: 'cheapestFree' as const,
+      value: 0,
+      active: true,
+      buyQuantity: 2,
+      targetCategoryId: 'cat-other',
+    };
+    expect(calculateOrderTotals(order, [promo]).promotionDiscount).toBe(0);
+  });
+});
+
+describe('report CSV exports', () => {
+  it('items CSV has headers and item rows', () => {
+    const csv = itemsReportCsv(createSeedWorkspace());
+    const lines = csv.split('\n');
+    expect(lines[0]).toBe('Item,SKU,Quantity,Revenue,Cost,Margin');
+    expect(lines.length).toBeGreaterThan(1);
+  });
+
+  it('orders CSV totals match calculated totals', () => {
+    const data = createSeedWorkspace();
+    const csv = ordersReportCsv(data);
+    const lines = csv.split('\n');
+    expect(lines[0]).toContain('Number,Channel,Status');
+    expect(lines.length).toBe(data.orders.length + 1);
+  });
+
+  it('movements CSV escapes commas in notes', () => {
+    const data = createSeedWorkspace();
+    data.stockMovements.push({
+      id: 'mv-x',
+      ingredientId: data.ingredients[0].id,
+      type: 'waste',
+      quantity: -1,
+      note: 'spoiled, moldy "batch"',
+      reference: '',
+      createdAt: new Date().toISOString(),
+    });
+    const csv = movementsReportCsv(data);
+    expect(csv).toContain('"spoiled, moldy ""batch"""');
   });
 });

@@ -70,6 +70,9 @@
 40. ~~restaurant profile~~ (done: editable receipt identity and footer message)
 41. ~~denomination counting~~ (done: bill-count cash reconciliation at close)
 42. ~~losses report~~ (done: consolidated waste, void and refund analytics)
+43. ~~category promotions~~ (done: percent-off scoped to a menu category)
+44. ~~cheapest-free promotions~~ (done: cheapest unit free per buy-group)
+45. ~~CSV exports~~ (done: items/margins, orders and inventory movements)
 
 ## Next vertical slices
 

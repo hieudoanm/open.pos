@@ -1922,3 +1922,55 @@ describe('updateRestaurantProfile', () => {
     }).toThrow('Restaurant name is required.');
   });
 });
+
+describe('category promotion validation', () => {
+  it('rejects unknown categories and out-of-range percents', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() =>
+      result.current.createPromotion({
+        name: 'Bad', kind: 'categoryPercent', value: 10, targetCategoryId: 'nope',
+      })
+    ).toThrow('Unknown category.');
+    expect(() =>
+      result.current.createPromotion({
+        name: 'Bad2', kind: 'categoryPercent', value: 0,
+        targetCategoryId: result.current.data.categories[0].id,
+      })
+    ).toThrow('Category percent must be between 1 and 100.');
+    expect(() =>
+      result.current.createPromotion({
+        name: 'NoCat', kind: 'categoryPercent', value: 10,
+      })
+    ).toThrow('Category promotions need a target category.');
+  });
+
+  it('creates valid category and cheapest-free promotions', () => {
+    const { result } = renderHook(() => usePos());
+    const categoryId = result.current.data.categories[0].id;
+    let id = '';
+    act(() => {
+      id = result.current.createPromotion({
+        name: 'Coffee week', kind: 'categoryPercent', value: 20, targetCategoryId: categoryId,
+      });
+    });
+    const created = result.current.data.promotions?.find(
+      (promotion) => promotion.id === id
+    );
+    expect(created?.targetCategoryId).toBe(categoryId);
+    act(() => {
+      result.current.createPromotion({
+        name: 'Cheapest free', kind: 'cheapestFree', value: 0, buyQuantity: 2,
+      });
+    });
+    expect(
+      result.current.data.promotions?.some(
+        (promotion) => promotion.kind === 'cheapestFree'
+      )
+    ).toBe(true);
+    expect(() =>
+      result.current.createPromotion({
+        name: 'Bad cf', kind: 'cheapestFree', value: 0, buyQuantity: 0,
+      })
+    ).toThrow('Buy quantity must be positive.');
+  });
+});

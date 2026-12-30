@@ -34,7 +34,11 @@ import {
 } from 'react-icons/pi';
 
 import {
-  buildLossReport,  applicablePromotions,
+  buildLossReport,
+  itemsReportCsv,
+  movementsReportCsv,
+  ordersReportCsv,
+  applicablePromotions,
   buildAccountingExport,
   isItemAvailableAt,
   calculateLineAmount,
@@ -402,7 +406,8 @@ export default function PosApp() {
     useState<PaymentMethod>('cash');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
-  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy' | 'bundle'>('percent');
+  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree'>('percent');
+  const [promoCategoryId, setPromoCategoryId] = useState('');
   const [promoBundleSkus, setPromoBundleSkus] = useState<string[]>([]);
   const [promoValue, setPromoValue] = useState('');
   const [promoChannel, setPromoChannel] = useState<OrderChannel | ''>('');
@@ -642,6 +647,16 @@ export default function PosApp() {
       kind: 'success',
       text: `Accounting export downloaded (${payload.invoiceCount} invoices).`,
     });
+  };
+
+  const downloadCsv = (filename: string, csv: string) => {
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   const changeStationFilter = (next: KitchenStation | 'all') => {
@@ -1987,6 +2002,10 @@ export default function PosApp() {
                     buyQuantity: Number(promoBuyQty) || 0,
                     getQuantity: Number(promoGetQty) || 0,
                     bundleSkus: promoKind === 'bundle' ? promoBundleSkus : undefined,
+                    targetCategoryId:
+                      promoKind === 'categoryPercent' || promoKind === 'cheapestFree'
+                        ? promoCategoryId || undefined
+                        : undefined,
                   });
                   setPromoName('');
                   setPromoValue('');
@@ -1994,6 +2013,7 @@ export default function PosApp() {
                   setPromoFrom('');
                   setPromoTo('');
                   setPromoBundleSkus([]);
+                  setPromoCategoryId('');
                 }, 'Promotion created.');
               }}>
               <input
@@ -2008,21 +2028,23 @@ export default function PosApp() {
                   value={promoKind}
                   aria-label="Promotion kind"
                   onChange={(event) =>
-                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy' | 'bundle')
+                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy' | 'bundle' | 'categoryPercent' | 'cheapestFree')
                   }>
                   <option value="percent">Percent (%)</option>
                   <option value="amount">Amount (₫)</option>
                   <option value="bxgy">Buy X get Y free</option>
                   <option value="bundle">Bundle / combo price</option>
+                  <option value="categoryPercent">Category % off</option>
+                  <option value="cheapestFree">Cheapest free per group</option>
                 </select>
                 <input
                   className="input input-bordered input-sm"
                   type="number"
                   min="0"
-                  placeholder={promoKind === 'percent' ? '15' : promoKind === 'bundle' ? 'bundle price' : '20000'}
+                  placeholder={promoKind === 'percent' || promoKind === 'categoryPercent' ? '15' : promoKind === 'bundle' ? 'bundle price' : '20000'}
                   value={promoValue}
                   aria-label="Promotion value"
-                  disabled={promoKind === 'bxgy'}
+                  disabled={promoKind === 'bxgy' || promoKind === 'cheapestFree'}
                   onChange={(event) => setPromoValue(event.target.value)}
                 />
               </div>
@@ -2100,6 +2122,39 @@ export default function PosApp() {
                     ))}
                 </div>
               ) : null}
+              {promoKind === 'categoryPercent' || promoKind === 'cheapestFree' ? (
+                <select
+                  className="select select-bordered select-sm w-full"
+                  value={promoCategoryId}
+                  aria-label="Promotion target category"
+                  onChange={(event) => setPromoCategoryId(event.target.value)}>
+                  <option value="">
+                    {promoKind === 'cheapestFree'
+                      ? 'All categories…'
+                      : 'Target category…'}
+                  </option>
+                  {data.categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {promoKind === 'cheapestFree' ? (
+                <label className="form-control">
+                  <span className="label-text mb-1 text-xs font-bold">
+                    Buy quantity — cheapest of each group free
+                  </span>
+                  <input
+                    className="input input-bordered input-sm"
+                    type="number"
+                    min="1"
+                    value={promoBuyQty}
+                    aria-label="Group buy quantity"
+                    onChange={(event) => setPromoBuyQty(event.target.value)}
+                  />
+                </label>
+              ) : null}
               <select
                 className="select select-bordered select-sm w-full"
                 value={promoChannel}
@@ -2152,6 +2207,10 @@ export default function PosApp() {
                         ? `${promotion.value}%`
                         : promotion.kind === 'amount'
                           ? formatVnd(promotion.value)
+                          : promotion.kind === 'categoryPercent'
+                            ? `${promotion.value}% off category`
+                            : promotion.kind === 'cheapestFree'
+                              ? `cheapest free per ${promotion.buyQuantity ?? 0}+1`
                           : promotion.kind === 'bundle'
                             ? `combo ${formatVnd(promotion.value)} · ${(promotion.bundleSkus ?? []).join(' + ')}`
                             : `buy ${promotion.buyQuantity} get ${promotion.getQuantity} free · ${promotion.targetSku}`}
@@ -4138,8 +4197,36 @@ export default function PosApp() {
     const payments = paymentTotals(
       data.orders.filter((order) => order.status === 'completed')
     );
+    const dateStamp = new Date().toISOString().slice(0, 10);
     return (
       <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-base-content/55 text-sm">Export CSV:</span>
+          <button
+            className="btn btn-outline btn-xs"
+            onClick={() =>
+              downloadCsv(`open-pos-items-${dateStamp}.csv`, itemsReportCsv(data))
+            }>
+            Items & margins
+          </button>
+          <button
+            className="btn btn-outline btn-xs"
+            onClick={() =>
+              downloadCsv(`open-pos-orders-${dateStamp}.csv`, ordersReportCsv(data))
+            }>
+            Orders
+          </button>
+          <button
+            className="btn btn-outline btn-xs"
+            onClick={() =>
+              downloadCsv(
+                `open-pos-movements-${dateStamp}.csv`,
+                movementsReportCsv(data)
+              )
+            }>
+            Inventory movements
+          </button>
+        </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <MetricCard
             label="Net sales"
