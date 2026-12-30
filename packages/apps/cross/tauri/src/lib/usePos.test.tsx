@@ -36,7 +36,7 @@ describe('usePos workspace operations', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
         customerId: 'customer-mai',
       });
@@ -209,13 +209,13 @@ describe('usePos workspace operations', () => {
     let second = '';
     act(() => {
       first = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
     act(() => {
       second = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a2',
       });
     });
@@ -457,7 +457,7 @@ describe('usePos workspace operations', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-b1',
       });
     });
@@ -1499,7 +1499,7 @@ describe('hold and fire courses', () => {
     const { result } = await setup();
     let orderId = '';
     act(() => {
-      orderId = result.current.createOrder({ channel: 'dineIn', tableId: 'table-a1' });
+      orderId = result.current.createOrder({ channel: 'takeaway', tableId: 'table-a1' });
     });
     act(() => result.current.addLine(orderId, 'menu-flan', 1, [], ''));
     act(() => result.current.addLine(orderId, 'menu-flan', 1, [], 'dessert after mains', true));
@@ -2000,7 +2000,7 @@ describe('tips', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: table.id,
       });
     });
@@ -2508,7 +2508,7 @@ describe('delivery dispatch', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -2736,7 +2736,7 @@ describe('split checks', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
         customerId: 'customer-mai',
       });
@@ -2774,7 +2774,7 @@ describe('split checks', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -2804,7 +2804,7 @@ describe('split checks', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -2835,7 +2835,7 @@ describe('rush tickets', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -2865,7 +2865,7 @@ describe('course firing', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -2909,7 +2909,7 @@ describe('course firing', () => {
     let orderId = '';
     act(() => {
       orderId = result.current.createOrder({
-        channel: 'dineIn',
+        channel: 'takeaway',
         tableId: 'table-a1',
       });
     });
@@ -3006,7 +3006,7 @@ describe('updateOrderDetails', () => {
   it('sets and clears guest count and note on active orders', () => {
     const { result } = renderHook(() => usePos());
     act(() => {
-      result.current.createOrder({ channel: 'dineIn' });
+      result.current.createOrder({ channel: 'takeaway' });
     });
     const orderId = result.current.data.orders[0].id;
     act(() => {
@@ -3033,7 +3033,7 @@ describe('updateOrderDetails', () => {
   it('rejects out-of-range guest counts and overlong notes', () => {
     const { result } = renderHook(() => usePos());
     act(() => {
-      result.current.createOrder({ channel: 'dineIn' });
+      result.current.createOrder({ channel: 'takeaway' });
     });
     const orderId = result.current.data.orders[0].id;
     expect(() =>
@@ -3046,5 +3046,126 @@ describe('updateOrderDetails', () => {
         result.current.updateOrderDetails(orderId, { note: 'x'.repeat(201) });
       })
     ).toThrow(/200 characters/);
+  });
+});
+
+describe('house accounts', () => {
+  it('rejects on-account payments without a customer on the check', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({ channel: 'takeaway' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    expect(() =>
+      act(() => {
+        result.current.addPayment(orderId, 'onAccount', 50000);
+      })
+    ).toThrow(/require a customer/);
+  });
+
+  it('accepts on-account payments with a customer and settles the tab', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({
+        channel: 'takeaway',
+        customerId: 'customer-mai',
+      });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.addPayment(orderId, 'onAccount', 80000);
+    });
+    act(() => {
+      result.current.settleCustomerTab('customer-mai', 50000, 'cash');
+    });
+    const settlements = result.current.data.tabSettlements ?? [];
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0].amount).toBe(50000);
+    expect(settlements[0].customerId).toBe('customer-mai');
+  });
+
+  it('rejects settlements exceeding the outstanding balance', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({
+        channel: 'takeaway',
+        customerId: 'customer-mai',
+      });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.addPayment(orderId, 'onAccount', 30000);
+    });
+    expect(() =>
+      act(() => {
+        result.current.settleCustomerTab('customer-mai', 30001, 'cash');
+      })
+    ).toThrow(/exceeds the outstanding balance/);
+    expect(() =>
+      act(() => {
+        result.current.settleCustomerTab('customer-mai', 10000, 'onAccount');
+      })
+    ).toThrow(/cash, card, transfer or e-wallet/);
+  });
+});
+
+describe('delivery zones', () => {
+  it('snapshots the zone fee onto delivery orders', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.upsertDeliveryZone({ name: 'Inner city', fee: 15000 });
+    });
+    const zone = (result.current.data.restaurant.deliveryZones ?? [])[0];
+    expect(zone.fee).toBe(15000);
+    act(() => {
+      result.current.createOrder({
+        channel: 'delivery',
+        deliveryAddress: '12 Le Loi',
+      });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.setDeliveryZone(orderId, zone.id);
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.deliveryZoneId).toBe(zone.id);
+    expect(order.deliveryFee).toBe(15000);
+    act(() => {
+      result.current.setDeliveryZone(orderId, null);
+    });
+    const cleared = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(cleared.deliveryZoneId).toBeUndefined();
+    expect(cleared.deliveryFee).toBeUndefined();
+  });
+
+  it('rejects zones on non-delivery orders and invalid fees', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.upsertDeliveryZone({ name: 'Suburbs', fee: 20000 });
+    });
+    const zone = (result.current.data.restaurant.deliveryZones ?? [])[0];
+    act(() => {
+      result.current.createOrder({ channel: 'takeaway' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    expect(() =>
+      act(() => {
+        result.current.setDeliveryZone(orderId, zone.id);
+      })
+    ).toThrow(/delivery orders/);
+    expect(() =>
+      act(() => {
+        result.current.upsertDeliveryZone({ name: '', fee: 1000 });
+      })
+    ).toThrow(/name is required/);
+    expect(() =>
+      act(() => {
+        result.current.upsertDeliveryZone({ name: 'Bad', fee: -5 });
+      })
+    ).toThrow(/non-negative/);
   });
 });

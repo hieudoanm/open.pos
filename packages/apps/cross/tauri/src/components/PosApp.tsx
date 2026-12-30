@@ -54,6 +54,9 @@ import {
   prepList,
   vatSummary,
   coverAnalytics,
+  customerTabBalance,
+  tabExposureReport,
+  kitchenAllDayCounts,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -1343,6 +1346,34 @@ const activeTicketCount = data.orders.reduce(
                       );
                     }}
                   />
+                  {selectedOrder.channel === 'delivery' ? (
+                    <label className="flex items-center gap-1 text-xs">
+                      <span className="text-base-content/50 font-bold">Zone</span>
+                      <select
+                        className="select select-bordered select-xs"
+                        aria-label="Delivery zone"
+                        value={selectedOrder.deliveryZoneId ?? ''}
+                        onChange={(event) =>
+                          run(
+                            () =>
+                              pos.setDeliveryZone(
+                                selectedOrder.id,
+                                event.target.value || null
+                              ),
+                            event.target.value
+                              ? 'Delivery zone applied.'
+                              : 'Delivery zone removed.'
+                          )
+                        }>
+                        <option value="">No zone</option>
+                        {(data.restaurant.deliveryZones ?? []).map((zone) => (
+                          <option key={zone.id} value={zone.id}>
+                            {zone.name} · {formatVnd(zone.fee)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
               {selectedOrder ? (
@@ -1583,6 +1614,14 @@ const activeTicketCount = data.orders.reduce(
                   <span className="text-base-content/55">VAT</span>
                   <span className="font-mono">{formatVnd(totals.vat)}</span>
                 </div>
+                {selectedOrder.deliveryFee ? (
+                  <div className="flex justify-between">
+                    <span className="text-base-content/55">Delivery fee</span>
+                    <span className="font-mono">
+                      {formatVnd(selectedOrder.deliveryFee)}
+                    </span>
+                  </div>
+                ) : null}
                 <label className="flex items-center justify-between gap-3">
                   <span className="text-base-content/55">Discount</span>
                   <input
@@ -1682,10 +1721,19 @@ const activeTicketCount = data.orders.reduce(
                         'card',
                         'bankTransfer',
                         'eWallet',
+                        'onAccount',
                       ] as PaymentMethod[]
                     ).map((method) => (
-                      <option key={method} value={method}>
+                      <option
+                        key={method}
+                        value={method}
+                        disabled={
+                          method === 'onAccount' && !selectedOrder.customerId
+                        }>
                         {paymentLabel(method)}
+                        {method === 'onAccount' && !selectedOrder.customerId
+                          ? ' (needs customer)'
+                          : ''}
                       </option>
                     ))}
                   </select>
@@ -3844,6 +3892,30 @@ const activeTicketCount = data.orders.reduce(
             <PiCheck /> Bump all ready
           </button>
         </div>
+        {(() => {
+          const counts = kitchenAllDayCounts(data.orders).filter(
+            (entry) =>
+              stationFilter === 'all' || entry.station === stationFilter
+          );
+          if (counts.length === 0) return null;
+          return (
+            <div className="border-base-300 flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-3 py-2">
+              <span className="text-xs font-black uppercase tracking-wide">
+                All day
+              </span>
+              {counts.map((entry) => (
+                <span
+                  key={`${entry.station}-${entry.name}`}
+                  className="badge badge-outline font-mono">
+                  {entry.quantity} × {entry.name}
+                  {stationFilter === 'all'
+                    ? ` · ${stationLabel(entry.station as KitchenStation)}`
+                    : ''}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
         <div className="grid gap-5 xl:grid-cols-4">
           {stations.map((station) => {
             const stationItems = items.filter(
@@ -4732,6 +4804,59 @@ const activeTicketCount = data.orders.reduce(
                 <p className="text-base-content/50 mt-3">Note</p>
                 <p>{customer.note || '—'}</p>
               </div>
+              {(() => {
+                const balance = customerTabBalance(
+                  data.orders,
+                  data.tabSettlements ?? [],
+                  customer.id
+                );
+                if (balance <= 0) return null;
+                return (
+                  <div className="border-base-300 mt-3 border-t border-dashed pt-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold">House account</span>
+                      <span className="text-error font-mono text-sm font-black">
+                        {formatVnd(balance)}
+                      </span>
+                    </div>
+                    <form
+                      className="mt-2 flex gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        const amount = Number(form.get('amount'));
+                        const method = form.get('method') as PaymentMethod;
+                        run(() => {
+                          pos.settleCustomerTab(customer.id, amount, method);
+                        }, 'Tab settlement recorded.');
+                        event.currentTarget.reset();
+                      }}>
+                      <input
+                        className="input input-bordered input-xs w-24 text-right font-mono"
+                        type="number"
+                        name="amount"
+                        min="1"
+                        max={balance}
+                        placeholder={String(balance)}
+                        aria-label={`Settle amount for ${customer.name}`}
+                        required
+                      />
+                      <select
+                        className="select select-bordered select-xs"
+                        name="method"
+                        aria-label={`Settle method for ${customer.name}`}>
+                        <option value="cash">Cash</option>
+                        <option value="card">Card</option>
+                        <option value="bankTransfer">Transfer</option>
+                        <option value="eWallet">E-wallet</option>
+                      </select>
+                      <button className="btn btn-neutral btn-xs" type="submit">
+                        Settle
+                      </button>
+                    </form>
+                  </div>
+                );
+              })()}
             </Card>
           ))}
         </div>
@@ -6595,6 +6720,61 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">House account exposure</h2>
+            {(() => {
+              const rows = tabExposureReport(
+                data.orders,
+                data.tabSettlements ?? [],
+                data.customers,
+                new Date()
+              );
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No outstanding house-account balances.
+                  </p>
+                );
+              }
+              const total = rows.reduce((sum, row) => sum + row.balance, 0);
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    <span className="font-mono font-black">
+                      {formatVnd(total)}
+                    </span>{' '}
+                    outstanding across {rows.length}{' '}
+                    {rows.length === 1 ? 'customer' : 'customers'}
+                  </p>
+                  <div className="mt-2 space-y-1">
+                    {rows.map((row) => (
+                      <div
+                        key={row.customerId}
+                        className="flex items-center justify-between gap-2 text-sm">
+                        <span className="font-bold">{row.name}</span>
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={cx(
+                              'badge badge-xs',
+                              row.ageDays > 30
+                                ? 'badge-error'
+                                : row.ageDays > 7
+                                  ? 'badge-warning'
+                                  : 'badge-ghost'
+                            )}>
+                            {row.ageDays}d old
+                          </span>
+                          <span className="font-mono font-black">
+                            {formatVnd(row.balance)}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Loss control</h2>
             {(() => {
               const rows = lossControlReport(data.orders, data.staff);
@@ -7408,6 +7588,76 @@ const activeTicketCount = data.orders.reduce(
               Save profile
             </button>
           </form>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Delivery zones</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Flat per-zone delivery fees. Assign a zone on any delivery check —
+            the fee is snapshotted onto the order and itemized on the receipt.
+          </p>
+          <form
+            className="mt-4 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              run(
+                () =>
+                  pos.upsertDeliveryZone({
+                    name: String(form.get('zoneName') ?? ''),
+                    fee: Number(form.get('zoneFee') ?? 0),
+                  }),
+                'Delivery zone saved.'
+              );
+              event.currentTarget.reset();
+            }}>
+            <input
+              className="input input-bordered input-sm w-full"
+              name="zoneName"
+              placeholder="Zone name — inner city, suburbs..."
+              aria-label="Zone name"
+              required
+            />
+            <input
+              className="input input-bordered input-sm w-28 text-right font-mono"
+              name="zoneFee"
+              type="number"
+              min="0"
+              placeholder="Fee"
+              aria-label="Zone fee"
+              required
+            />
+            <button className="btn btn-neutral btn-sm" type="submit">
+              <PiPlus /> Add
+            </button>
+          </form>
+          <div className="mt-3 space-y-1">
+            {(data.restaurant.deliveryZones ?? []).map((zone) => (
+              <div
+                key={zone.id}
+                className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-bold">{zone.name}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-mono">{formatVnd(zone.fee)}</span>
+                  <button
+                    className="btn btn-ghost btn-xs"
+                    aria-label={`Remove zone ${zone.name}`}
+                    onClick={() =>
+                      run(
+                        () => pos.removeDeliveryZone(zone.id),
+                        'Delivery zone removed.'
+                      )
+                    }>
+                    Remove
+                  </button>
+                </span>
+              </div>
+            ))}
+            {(data.restaurant.deliveryZones ?? []).length === 0 ? (
+              <p className="text-base-content/40 text-sm">
+                No zones yet — delivery orders carry no fee until zones exist.
+              </p>
+            ) : null}
+          </div>
         </Card>
         <Card>
           <h2 className="text-lg font-black">Service charge by channel</h2>
@@ -8770,6 +9020,14 @@ const activeTicketCount = data.orders.reduce(
                           {formatVnd(totals.vat)}
                         </span>
                       </div>
+                      {order.deliveryFee ? (
+                        <div className="flex justify-between">
+                          <span>Delivery fee</span>
+                          <span className="font-mono">
+                            {formatVnd(order.deliveryFee)}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between text-lg font-black">
                         <span>Total</span>
                         <span className="font-mono">

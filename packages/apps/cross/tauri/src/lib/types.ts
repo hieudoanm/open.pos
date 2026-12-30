@@ -16,7 +16,12 @@ export type LineStatus =
   'queued' | 'sent' | 'preparing' | 'ready' | 'served' | 'cancelled';
 
 export type PaymentMethod =
-  'cash' | 'card' | 'bankTransfer' | 'eWallet' | 'loyaltyPoints';
+  | 'cash'
+  | 'card'
+  | 'bankTransfer'
+  | 'eWallet'
+  | 'loyaltyPoints'
+  | 'onAccount';
 
 export type TableStatus =
   'available' | 'seated' | 'ordering' | 'billed' | 'cleaning';
@@ -134,6 +139,8 @@ export interface Order {
   rush?: boolean;
   guestCount?: number;
   note?: string;
+  deliveryZoneId?: string;
+  deliveryFee?: number;
   deliveryAddress?: string;
   deliveryPhone?: string;
   driverName?: string;
@@ -250,6 +257,12 @@ export interface TimeClockEntry {
   clockOutAt?: string;
 }
 
+export interface DeliveryZone {
+  id: string;
+  name: string;
+  fee: number;
+}
+
 export interface RestaurantProfile {
   name: string;
   address: string;
@@ -260,6 +273,16 @@ export interface RestaurantProfile {
   defaultVatRate: number;
   receiptFooter?: string;
   blindClose?: boolean;
+  deliveryZones?: DeliveryZone[];
+}
+
+export interface TabSettlement {
+  id: string;
+  customerId: string;
+  amount: number;
+  method: PaymentMethod;
+  settledAt: string;
+  note?: string;
 }
 
 export interface WorkspaceData {
@@ -282,6 +305,7 @@ export interface WorkspaceData {
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
   cashEvents?: CashEvent[];
+  tabSettlements?: TabSettlement[];
   waitlist?: WaitlistEntry[];
 }
 

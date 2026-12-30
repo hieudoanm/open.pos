@@ -27,6 +27,7 @@ import {
   validatePurchaseOrderDraft,
   weightedAverageCost,
   priceForChannel,
+  customerTabBalance,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type {
@@ -110,6 +111,15 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  setDeliveryZone: (orderId: string, zoneId: string | null) => void;
+  upsertDeliveryZone: (zone: { id?: string; name: string; fee: number }) => void;
+  removeDeliveryZone: (zoneId: string) => void;
+  settleCustomerTab: (
+    customerId: string,
+    amount: number,
+    method: PaymentMethod,
+    note?: string
+  ) => void;
   removeTip: (orderId: string, tipId: string) => void;
   addToWaitlist: (input: {
     customerName: string;
@@ -775,6 +785,20 @@ export function usePos(): PosState {
       if (!Number.isFinite(amount) || amount <= 0) {
         throw new Error('Payment amount must be positive.');
       }
+      if (method === 'onAccount') {
+        const order = data.orders.find((candidate) => candidate.id === orderId);
+        if (!order?.customerId) {
+          throw new Error(
+            'On-account payments require a customer on the check.'
+          );
+        }
+        const customer = data.customers.find(
+          (candidate) => candidate.id === order.customerId
+        );
+        if (!customer) {
+          throw new Error('The check customer is no longer in the directory.');
+        }
+      }
       const payment: Payment = {
         id: makeId('pay'),
         method,
@@ -788,6 +812,138 @@ export function usePos(): PosState {
             ? { ...candidate, payments: [...candidate.payments, payment] }
             : candidate
         ),
+      }));
+    },
+    [data]
+  );
+
+  const setDeliveryZone = useCallback(
+    (orderId: string, zoneId: string | null) => {
+      requireActiveOrder(data, orderId);
+      const order = data.orders.find((candidate) => candidate.id === orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.channel !== 'delivery') {
+        throw new Error('Delivery zones only apply to delivery orders.');
+      }
+      if (zoneId !== null) {
+        const zone = (data.restaurant.deliveryZones ?? []).find(
+          (candidate) => candidate.id === zoneId
+        );
+        if (!zone) throw new Error('Unknown delivery zone.');
+        if (!Number.isInteger(zone.fee) || zone.fee < 0) {
+          throw new Error('Zone fees must be non-negative integer đồng.');
+        }
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) => {
+          if (candidate.id !== orderId) return candidate;
+          if (zoneId === null) {
+            return {
+              ...candidate,
+              deliveryZoneId: undefined,
+              deliveryFee: undefined,
+            };
+          }
+          const zone = (current.restaurant.deliveryZones ?? []).find(
+            (entry) => entry.id === zoneId
+          )!;
+          return {
+            ...candidate,
+            deliveryZoneId: zoneId,
+            deliveryFee: zone.fee,
+          };
+        }),
+      }));
+    },
+    [data]
+  );
+
+  const upsertDeliveryZone = useCallback(
+    (zone: { id?: string; name: string; fee: number }) => {
+      if (!zone.name.trim()) throw new Error('Zone name is required.');
+      if (!Number.isInteger(zone.fee) || zone.fee < 0) {
+        throw new Error('Zone fees must be non-negative integer đồng.');
+      }
+      if (zone.name.length > 60) throw new Error('Zone names are limited to 60 characters.');
+      setData((current) => {
+        const zones = current.restaurant.deliveryZones ?? [];
+        if (zone.id) {
+          if (!zones.some((candidate) => candidate.id === zone.id)) {
+            throw new Error('Unknown delivery zone.');
+          }
+          return {
+            ...current,
+            restaurant: {
+              ...current.restaurant,
+              deliveryZones: zones.map((candidate) =>
+                candidate.id === zone.id
+                  ? { ...candidate, name: zone.name.trim(), fee: zone.fee }
+                  : candidate
+              ),
+            },
+          };
+        }
+        return {
+          ...current,
+          restaurant: {
+            ...current.restaurant,
+            deliveryZones: [
+              ...zones,
+              { id: makeId('zone'), name: zone.name.trim(), fee: zone.fee },
+            ],
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const removeDeliveryZone = useCallback((zoneId: string) => {
+    setData((current) => ({
+      ...current,
+      restaurant: {
+        ...current.restaurant,
+        deliveryZones: (current.restaurant.deliveryZones ?? []).filter(
+          (candidate) => candidate.id !== zoneId
+        ),
+      },
+    }));
+  }, []);
+
+  const settleCustomerTab = useCallback(
+    (customerId: string, amount: number, method: PaymentMethod, note?: string) => {
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Settlement amount must be positive.');
+      }
+      if (method === 'onAccount' || method === 'loyaltyPoints') {
+        throw new Error('Tabs can only be settled in cash, card, transfer or e-wallet.');
+      }
+      const customer = data.customers.find(
+        (candidate) => candidate.id === customerId
+      );
+      if (!customer) throw new Error('Customer not found.');
+      const outstanding = customerTabBalance(
+        data.orders,
+        data.tabSettlements ?? [],
+        customerId
+      );
+      if (amount > outstanding) {
+        throw new Error(
+          `Settlement exceeds the outstanding balance of ${outstanding}.`
+        );
+      }
+      const settlement = {
+        id: makeId('settle'),
+        customerId,
+        amount: Math.round(amount),
+        method,
+        settledAt: new Date().toISOString(),
+        ...(note?.trim() ? { note: note.trim() } : {}),
+      };
+      setData((current) => ({
+        ...current,
+        tabSettlements: [...(current.tabSettlements ?? []), settlement],
       }));
     },
     [data]
@@ -3120,6 +3276,10 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    setDeliveryZone,
+    upsertDeliveryZone,
+    removeDeliveryZone,
+    settleCustomerTab,
     removeTip,
     addToWaitlist,
     seatWaitlistEntry,

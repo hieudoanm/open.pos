@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  customerTabBalance,
+  tabExposureReport,
+  kitchenAllDayCounts,
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
@@ -2776,5 +2779,110 @@ describe('coverAnalytics', () => {
       coverAnalytics([{ ...active, id: 'c4', guestCount: 3 }]).checksWithCovers
     ).toBe(0);
     expect(coverAnalytics([]).salesPerCover).toBe(0);
+  });
+});
+
+describe('customerTabBalance + tabExposureReport', () => {
+  const orderWithTab = (id: string, customerId: string, amount: number, at: string): Order => ({
+    ...completed,
+    id,
+    customerId,
+    payments: [
+      { id: `p-${id}`, method: 'onAccount', amount, tenderedAt: at },
+    ],
+  });
+
+  it('nets on-account charges against settlements', () => {
+    const orders = [
+      orderWithTab('t1', 'cust-a', 100000, '2025-01-01T10:00:00Z'),
+      orderWithTab('t2', 'cust-a', 50000, '2025-01-05T10:00:00Z'),
+      orderWithTab('t3', 'cust-b', 70000, '2025-01-03T10:00:00Z'),
+    ];
+    expect(customerTabBalance(orders, [], 'cust-a')).toBe(150000);
+    expect(
+      customerTabBalance(
+        orders,
+        [{ customerId: 'cust-a', amount: 100000 }],
+        'cust-a'
+      )
+    ).toBe(50000);
+    expect(customerTabBalance(orders, [], 'cust-c')).toBe(0);
+  });
+
+  it('ignores cancelled orders', () => {
+    const orders = [
+      { ...orderWithTab('t4', 'cust-a', 80000, '2025-01-01T10:00:00Z'), status: 'cancelled' as const },
+    ];
+    expect(customerTabBalance(orders, [], 'cust-a')).toBe(0);
+  });
+
+  it('reports exposure with age of the oldest charge', () => {
+    const now = new Date('2025-02-01T00:00:00Z');
+    const orders = [
+      orderWithTab('t5', 'cust-a', 100000, '2025-01-01T10:00:00Z'),
+      orderWithTab('t6', 'cust-a', 50000, '2025-01-20T10:00:00Z'),
+    ];
+    const rows = tabExposureReport(
+      orders,
+      [],
+      [{ id: 'cust-a', name: 'An' }, { id: 'cust-b', name: 'Binh' }],
+      now
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].balance).toBe(150000);
+    expect(rows[0].ageDays).toBe(30);
+    expect(rows[0].chargeCount).toBe(2);
+  });
+
+  it('excludes fully settled customers from exposure', () => {
+    const orders = [orderWithTab('t7', 'cust-a', 60000, '2025-01-01T10:00:00Z')];
+    const rows = tabExposureReport(
+      orders,
+      [{ customerId: 'cust-a', amount: 60000 }],
+      [{ id: 'cust-a', name: 'An' }],
+      new Date('2025-02-01T00:00:00Z')
+    );
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe('kitchenAllDayCounts', () => {
+  it('aggregates open production quantities per item per station', () => {
+    const orders: Order[] = [
+      {
+        ...active,
+        id: 'k1',
+        lines: [
+          { ...active.lines[0], id: 'ka', quantity: 2, status: 'sent' as const, station: 'hotKitchen' as const, name: 'Pho' },
+          { ...active.lines[0], id: 'kb', quantity: 1, status: 'ready' as const, station: 'hotKitchen' as const, name: 'Pho' },
+          { ...active.lines[0], id: 'kc', quantity: 3, status: 'served' as const, station: 'hotKitchen' as const, name: 'Pho' },
+          { ...active.lines[0], id: 'kd', quantity: 1, status: 'queued' as const, station: 'hotKitchen' as const, name: 'Pho' },
+        ],
+      },
+      {
+        ...active,
+        id: 'k2',
+        lines: [
+          { ...active.lines[0], id: 'ke', quantity: 4, status: 'preparing' as const, station: 'hotKitchen' as const, name: 'Pho' },
+        ],
+      },
+    ];
+    const counts = kitchenAllDayCounts(orders);
+    expect(counts).toHaveLength(1);
+    // 2 sent + 1 ready + 4 preparing = 7; served and queued excluded
+    expect(counts[0].quantity).toBe(7);
+    expect(counts[0].name).toBe('Pho');
+  });
+
+  it('ignores completed and cancelled orders', () => {
+    expect(kitchenAllDayCounts([completed])).toHaveLength(0);
+  });
+});
+
+describe('delivery fee totals', () => {
+  it('adds the flat delivery fee on top of the total', () => {
+    const base = calculateOrderTotals(completed);
+    const withFee = calculateOrderTotals({ ...completed, deliveryFee: 25000 });
+    expect(withFee.total - base.total).toBe(25000);
   });
 });

@@ -137,3 +137,6 @@
 100. ~~covers tracking~~ (done: guest counts per check — inline editing, kitchen ticket printing, sales-per-cover analytics)
 101. ~~printable day digest~~ (done: end-of-day print sheet — sales, payments, VAT, top items — in a print-stylesheet modal)
 102. ~~order notes~~ (done: free-text check notes with validation, editable inline, printed on kitchen tickets)
+103. ~~house accounts~~ (done: on-account payment method requiring a customer, tab settlement workflow, exposure report with aging)
+104. ~~kitchen all-day counts~~ (done: aggregated open-production quantities per item per station above the kitchen board)
+105. ~~delivery zones~~ (done: per-zone flat fees in settings, snapshotted onto delivery orders, itemized on receipts and in totals)

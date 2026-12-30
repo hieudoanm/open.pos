@@ -208,7 +208,8 @@ export function calculateOrderTotals(
       netTotal === 0 ? net : net - (orderLevelDiscount * net) / netTotal;
     return sum + Math.round(discounted * line.vatRate);
   }, 0);
-  const total = subtotal - discount + serviceCharge + vat;
+  const total =
+    subtotal - discount + serviceCharge + vat + (order.deliveryFee ?? 0);
   const paid = order.payments.reduce((sum, payment) => sum + payment.amount, 0);
   return {
     subtotal,
@@ -385,6 +386,7 @@ export function paymentTotals(orders: Order[]): Record<PaymentMethod, number> {
     bankTransfer: 0,
     eWallet: 0,
     loyaltyPoints: 0,
+    onAccount: 0,
   };
   for (const order of orders) {
     for (const payment of order.payments) {
@@ -592,6 +594,7 @@ export function paymentLabel(method: Payment['method']): string {
     bankTransfer: 'Bank transfer',
     eWallet: 'E-wallet',
     loyaltyPoints: 'Loyalty points',
+    onAccount: 'On account',
   }[method];
 }
 
@@ -2640,4 +2643,104 @@ export function coverAnalytics(orders: Order[]): {
     averagePartySize: checksWithCovers > 0 ? totalCovers / checksWithCovers : 0,
     checksWithCovers,
   };
+}
+
+/** A customer's outstanding house-account balance: on-account payments minus settlements. */
+export function customerTabBalance(
+  orders: Order[],
+  settlements: { customerId: string; amount: number }[],
+  customerId: string
+): number {
+  let charged = 0;
+  for (const order of orders) {
+    if (order.customerId !== customerId) continue;
+    if (order.status === 'cancelled') continue;
+    for (const payment of order.payments) {
+      if (payment.method === 'onAccount') charged += payment.amount;
+    }
+  }
+  const settled = settlements
+    .filter((entry) => entry.customerId === customerId)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  return charged - settled;
+}
+
+/** Per-customer tab exposure with the age of the oldest unsettled charge. */
+export function tabExposureReport(
+  orders: Order[],
+  settlements: { customerId: string; amount: number }[],
+  customers: { id: string; name: string }[],
+  now: Date
+): {
+  customerId: string;
+  name: string;
+  balance: number;
+  oldestChargeAt: string | null;
+  ageDays: number;
+  chargeCount: number;
+}[] {
+  const rows = [];
+  for (const customer of customers) {
+    const balance = customerTabBalance(orders, settlements, customer.id);
+    if (balance <= 0) continue;
+    const charges: string[] = [];
+    let chargeCount = 0;
+    for (const order of orders) {
+      if (order.customerId !== customer.id) continue;
+      if (order.status === 'cancelled') continue;
+      for (const payment of order.payments) {
+        if (payment.method !== 'onAccount') continue;
+        chargeCount += 1;
+        charges.push(payment.tenderedAt);
+      }
+    }
+    charges.sort();
+    const oldestChargeAt = charges[0] ?? null;
+    const ageDays = oldestChargeAt
+      ? Math.max(
+          0,
+          Math.floor(
+            (now.getTime() - new Date(oldestChargeAt).getTime()) /
+              (24 * 60 * 60 * 1000)
+          )
+        )
+      : 0;
+    rows.push({
+      customerId: customer.id,
+      name: customer.name,
+      balance,
+      oldestChargeAt,
+      ageDays,
+      chargeCount,
+    });
+  }
+  rows.sort((a, b) => b.balance - a.balance);
+  return rows;
+}
+
+/** "All-day" kitchen counts: total open quantity per item per station — the expediter's aggregate view. */
+export function kitchenAllDayCounts(
+  orders: Order[]
+): { station: string; name: string; quantity: number }[] {
+  const counts = new Map<string, { station: string; name: string; quantity: number }>();
+  for (const order of orders) {
+    if (order.status === 'completed' || order.status === 'cancelled') continue;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled' || line.status === 'served') continue;
+      if (line.status === 'queued') continue;
+      const key = `${line.station}|${line.name}`;
+      const entry = counts.get(key) ?? {
+        station: line.station,
+        name: line.name,
+        quantity: 0,
+      };
+      entry.quantity += line.quantity;
+      counts.set(key, entry);
+    }
+  }
+  return [...counts.values()].sort((a, b) =>
+    a.station === b.station
+      ? b.quantity - a.quantity
+      : a.station.localeCompare(b.station)
+  );
 }
