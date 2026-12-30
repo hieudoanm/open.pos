@@ -2154,3 +2154,51 @@ describe('waitlist', () => {
     ).toBe('cancelled');
   });
 });
+
+describe('duplicateOrder', () => {
+  it('copies active lines into a fresh queued check', () => {
+    const { result } = renderHook(() => usePos());
+    const source = result.current.data.orders.find(
+      (candidate) =>
+        candidate.status === 'completed' &&
+        candidate.lines.some((line) => line.status !== 'cancelled')
+    );
+    expect(source).toBeDefined();
+    if (!source) return;
+    let newId = '';
+    act(() => {
+      newId = result.current.duplicateOrder(source.id);
+    });
+    const copy = result.current.data.orders.find(
+      (candidate) => candidate.id === newId
+    );
+    expect(copy).toBeDefined();
+    expect(copy?.source).toBe(`Repeat of ${source.number}`);
+    expect(copy?.channel).toBe(source.channel);
+    const activeLines = source.lines.filter(
+      (line) => line.status !== 'cancelled'
+    );
+    expect(copy?.lines).toHaveLength(activeLines.length);
+    expect(copy?.lines.every((line) => line.status === 'queued')).toBe(true);
+    expect(copy?.lines.every((line) => line.sentAt === undefined)).toBe(true);
+    expect(copy?.lines.every((line) => (line.discountAmount ?? 0) === 0)).toBe(
+      true
+    );
+  });
+
+  it('rejects repeating items removed from the menu', () => {
+    const { result } = renderHook(() => usePos());
+    const source = result.current.data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    );
+    expect(source).toBeDefined();
+    if (!source) return;
+    const firstLine = source.lines[0];
+    act(() => {
+      result.current.updateMenuItem(firstLine.menuItemId, { active: false });
+    });
+    expect(() => result.current.duplicateOrder(source.id)).toThrow(
+      /no longer on the menu/
+    );
+  });
+});

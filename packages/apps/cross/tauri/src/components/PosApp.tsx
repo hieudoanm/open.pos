@@ -434,6 +434,11 @@ export default function PosApp() {
           KitchenStation | 'all' | null)) ||
       'all'
   );
+  const [kitchenSound, setKitchenSound] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem('open-pos.kitchen-sound') === 'on'
+  );
   const [sourceId, setSourceId] = useState('');
   const [targetId, setTargetId] = useState('');
   const [transferOrderId, setTransferOrderId] = useState('');
@@ -665,6 +670,52 @@ export default function PosApp() {
     anchor.click();
     URL.revokeObjectURL(url);
   };
+
+  const playTicketAlert = () => {
+    try {
+      const AudioCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtor) return;
+      const context = new AudioCtor();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.18, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.6);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.6);
+      oscillator.onended = () => void context.close();
+    } catch {
+      // audio unavailable — silent by design
+    }
+  };
+
+const activeTicketCount = data.orders.reduce(
+    (sum, order) =>
+      order.status === 'open'
+        ? sum +
+          order.lines.filter(
+            (line) => line.status === 'sent' || line.status === 'preparing'
+          ).length
+        : sum,
+    0
+  );
+  const previousTicketCount = useRef(0);
+  useEffect(() => {
+    if (
+      kitchenSound &&
+      activeTicketCount > previousTicketCount.current &&
+      previousTicketCount.current > 0
+    ) {
+      playTicketAlert();
+    }
+    previousTicketCount.current = activeTicketCount;
+  }, [activeTicketCount, kitchenSound]);
 
   const changeStationFilter = (next: KitchenStation | 'all') => {
     setStationFilter(next);
@@ -1101,6 +1152,11 @@ export default function PosApp() {
                     }`
                   : 'No active order selected'}
               </p>
+              {selectedOrder?.source ? (
+                <p className="text-base-content/45 mt-0.5 text-xs italic">
+                  {selectedOrder.source}
+                </p>
+              ) : null}
               {selectedOrder ? (
                 <p className="text-base-content/35 mt-1 text-[10px] font-mono">
                   s send · f fire · t ticket · x exact · p payment · esc close
@@ -2744,6 +2800,17 @@ export default function PosApp() {
                                 <PiReceipt /> Reprint
                               </button>
                               <button
+                                className="btn btn-ghost btn-xs"
+                                onClick={() =>
+                                  run(() => {
+                                    const id = pos.duplicateOrder(order.id);
+                                    setSelectedOrderId(id);
+                                    setActiveModule('pos');
+                                  }, `Repeated as a new check.`)
+                                }>
+                                Repeat
+                              </button>
+                              <button
                                 className="btn btn-ghost btn-xs text-error"
                                 onClick={() => {
                                   setRefundTargetId(order.id);
@@ -3193,7 +3260,26 @@ export default function PosApp() {
             </button>
           ))}
           <button
-            className="btn btn-primary btn-sm ml-auto"
+            className={cx(
+              'btn btn-sm ml-auto',
+              kitchenSound ? 'btn-neutral' : 'btn-ghost'
+            )}
+            aria-label="Toggle kitchen sound"
+            onClick={() => {
+              setKitchenSound((on) => {
+                const next = !on;
+                window.localStorage.setItem(
+                  'open-pos.kitchen-sound',
+                  next ? 'on' : 'off'
+                );
+                if (next) playTicketAlert();
+                return next;
+              });
+            }}>
+            {kitchenSound ? 'Sound on' : 'Sound off'}
+          </button>
+          <button
+            className="btn btn-primary btn-sm"
             onClick={() =>
               run(
                 () =>
@@ -5695,7 +5781,7 @@ export default function PosApp() {
                   aria-label="Close kitchen ticket"
                   onClick={() => setTicketOrderId(null)}
                 />
-                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                <div className="card bg-base-100 border-base-300 print-area relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
                   <div className="card-body">
                     <div className="text-center">
                       <h2 className="text-xl font-black">Kitchen ticket</h2>
@@ -5752,7 +5838,7 @@ export default function PosApp() {
                         {data.restaurant.receiptFooter}
                       </p>
                     ) : null}
-                    <div className="mt-5 grid grid-cols-2 gap-2">
+                    <div className="print-hidden mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"
                         onClick={() => window.print()}>
@@ -5793,7 +5879,7 @@ export default function PosApp() {
                   aria-label="Close refund"
                   onClick={() => setRefundTargetId(null)}
                 />
-                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                <div className="card bg-base-100 border-base-300 print-area relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
                   <div className="card-body">
                     <h2 className="text-lg font-black">
                       Refund {order.number}
@@ -5910,7 +5996,7 @@ export default function PosApp() {
                   aria-label="Close Z-report"
                   onClick={() => setZReportShiftId(null)}
                 />
-                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                <div className="card bg-base-100 border-base-300 print-area relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
                   <div className="card-body">
                     <div className="text-center">
                       <h2 className="text-xl font-black">
@@ -6058,7 +6144,7 @@ export default function PosApp() {
                         {data.restaurant.receiptFooter}
                       </p>
                     ) : null}
-                    <div className="mt-5 grid grid-cols-2 gap-2">
+                    <div className="print-hidden mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"
                         onClick={() => window.print()}>
@@ -6091,7 +6177,7 @@ export default function PosApp() {
                   aria-label="Close receipt"
                   onClick={() => setReceiptOrderId(null)}
                 />
-                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                <div className="card bg-base-100 border-base-300 print-area relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
                   <div className="card-body">
                     <div className="text-center">
                       <h2 className="text-xl font-black">
@@ -6210,7 +6296,7 @@ export default function PosApp() {
                         {data.restaurant.receiptFooter}
                       </p>
                     ) : null}
-                    <div className="mt-5 grid grid-cols-2 gap-2">
+                    <div className="print-hidden mt-5 grid grid-cols-2 gap-2">
                       <button
                         className="btn btn-outline btn-sm"
                         onClick={() => window.print()}>
@@ -6235,7 +6321,7 @@ export default function PosApp() {
             aria-label="Close item customizer"
             onClick={() => setCustomizingItemId(null)}
           />
-          <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-xl overflow-y-auto border shadow-2xl">
+          <div className="card bg-base-100 border-base-300 print-area relative max-h-[90dvh] w-full max-w-xl overflow-y-auto border shadow-2xl">
             <div className="card-body">
               <div className="flex items-start justify-between gap-3">
                 <div>

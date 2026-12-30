@@ -76,6 +76,9 @@
 46. ~~tips~~ (done: per-tender tips outside the bill, shift-reconciled)
 47. ~~favorites reorder~~ (done: one-tap customer favorites in the register)
 48. ~~waitlist~~ (done: walk-in queue seated into fitting tables)
+49. ~~print stylesheet~~ (done: receipts, tickets and Z-reports print clean)
+50. ~~kitchen audio alerts~~ (done: optional sound on new tickets)
+51. ~~order repetition~~ (done: repeat past orders into fresh checks)
 
 ## Next vertical slices
 

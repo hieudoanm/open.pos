@@ -145,6 +145,7 @@ export interface PosState {
   cancelOrder: (orderId: string, reason?: string) => void;
   mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
   splitLines: (orderId: string, lineIds: string[]) => string;
+  duplicateOrder: (orderId: string) => string;
   moveTablePosition: (tableId: string, posX: number, posY: number) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
@@ -1284,6 +1285,51 @@ export function usePos(): PosState {
       });
     },
     [data]
+  );
+
+  const duplicateOrder = useCallback(
+    (orderId: string) => {
+      const source = data.orders.find((candidate) => candidate.id === orderId);
+      if (!source) throw new Error('Order not found.');
+      const lines = source.lines.filter((line) => line.status !== 'cancelled');
+      if (lines.length === 0) {
+        throw new Error('Nothing to repeat — the order has no active lines.');
+      }
+      for (const line of lines) {
+        const item = data.menuItems.find(
+          (candidate) => candidate.id === line.menuItemId
+        );
+        if (!item || !item.active) {
+          throw new Error(`${line.name} is no longer on the menu.`);
+        }
+      }
+      const id = createOrder({
+        channel: source.channel,
+        tableId: source.tableId,
+        customerId: source.customerId,
+        source: `Repeat of ${source.number}`,
+      });
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((order) => {
+          if (order.id !== id) return order;
+          return {
+            ...order,
+            lines: lines.map((line) => ({
+              ...line,
+              id: makeId('line'),
+              status: 'queued' as const,
+              sentAt: undefined,
+              readyAt: undefined,
+              discountAmount: 0,
+              cancelReason: undefined,
+            })),
+          };
+        }),
+      }));
+      return id;
+    },
+    [createOrder, data.orders, data.menuItems]
   );
 
   const splitLines = useCallback(
@@ -2535,6 +2581,7 @@ export function usePos(): PosState {
     addPointsPayment,
     recordTransfer,
     splitLines,
+    duplicateOrder,
     moveTablePosition,
     createCustomer,
     createCategory,
