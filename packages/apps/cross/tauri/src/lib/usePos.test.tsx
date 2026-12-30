@@ -3001,3 +3001,50 @@ describe('tier-multiplied loyalty accrual', () => {
     );
   });
 });
+
+describe('updateOrderDetails', () => {
+  it('sets and clears guest count and note on active orders', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({ channel: 'dineIn' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.updateOrderDetails(orderId, {
+        guestCount: 4,
+        note: 'Nut allergy',
+      });
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.guestCount).toBe(4);
+    expect(order.note).toBe('Nut allergy');
+    act(() => {
+      result.current.updateOrderDetails(orderId, { guestCount: null, note: '' });
+    });
+    const cleared = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(cleared.guestCount).toBeUndefined();
+    expect(cleared.note).toBeUndefined();
+  });
+
+  it('rejects out-of-range guest counts and overlong notes', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({ channel: 'dineIn' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    expect(() =>
+      act(() => {
+        result.current.updateOrderDetails(orderId, { guestCount: 0 });
+      })
+    ).toThrow(/between 1 and 100/);
+    expect(() =>
+      act(() => {
+        result.current.updateOrderDetails(orderId, { note: 'x'.repeat(201) });
+      })
+    ).toThrow(/200 characters/);
+  });
+});

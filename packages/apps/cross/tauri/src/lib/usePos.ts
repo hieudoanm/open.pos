@@ -168,6 +168,10 @@ export interface PosState {
     targetOrderId?: string
   ) => string;
   toggleOrderRush: (orderId: string) => void;
+  updateOrderDetails: (
+    orderId: string,
+    patch: { guestCount?: number | null; note?: string }
+  ) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
   closeShift: (
@@ -1575,6 +1579,41 @@ export function usePos(): PosState {
         };
         return { ...next, tables: syncTables(next) };
       });
+    },
+    [data]
+  );
+
+  const updateOrderDetails = useCallback(
+    (orderId: string, patch: { guestCount?: number | null; note?: string }) => {
+      requireActiveOrder(data, orderId);
+      if (patch.guestCount !== undefined && patch.guestCount !== null) {
+        if (
+          !Number.isInteger(patch.guestCount) ||
+          patch.guestCount < 1 ||
+          patch.guestCount > 100
+        ) {
+          throw new Error('Guest count must be between 1 and 100.');
+        }
+      }
+      if (patch.note !== undefined && patch.note.length > 200) {
+        throw new Error('Order notes are limited to 200 characters.');
+      }
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? {
+                ...candidate,
+                ...(patch.guestCount !== undefined
+                  ? { guestCount: patch.guestCount ?? undefined }
+                  : {}),
+                ...(patch.note !== undefined
+                  ? { note: patch.note.trim() || undefined }
+                  : {}),
+              }
+            : candidate
+        ),
+      }));
     },
     [data]
   );
@@ -3096,6 +3135,7 @@ export function usePos(): PosState {
     mergeOrders,
     moveOrderLines,
     toggleOrderRush,
+    updateOrderDetails,
     transferOrder,
     openShift,
     closeShift,

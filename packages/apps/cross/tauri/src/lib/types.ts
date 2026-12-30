@@ -132,6 +132,8 @@ export interface Order {
   discountAmount: number;
   serviceChargeRate: number;
   rush?: boolean;
+  guestCount?: number;
+  note?: string;
   deliveryAddress?: string;
   deliveryPhone?: string;
   driverName?: string;

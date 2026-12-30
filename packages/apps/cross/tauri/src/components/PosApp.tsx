@@ -53,6 +53,7 @@ import {
   laborEfficiency,
   prepList,
   vatSummary,
+  coverAnalytics,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -421,6 +422,7 @@ export default function PosApp() {
   >({});
   const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
   const [auditOrderId, setAuditOrderId] = useState<string | null>(null);
+  const [digestOpen, setDigestOpen] = useState(false);
   const [refundTargetId, setRefundTargetId] = useState<string | null>(null);
   const [refundQuantities, setRefundQuantities] = useState<
     Record<string, string>
@@ -614,11 +616,12 @@ export default function PosApp() {
         else if (customizingItemId) setCustomizingItemId(null);
         else if (operatorModalOpen) setOperatorModalOpen(false);
         else if (zReportShiftId) setZReportShiftId(null);
+        else if (digestOpen) setDigestOpen(false);
         else if (auditOrderId) setAuditOrderId(null);
         return;
       }
       if (activeModule !== 'pos' || !selectedOrder) return;
-      if (receiptOrderId || ticketOrderId || refundTargetId || customizingItemId)
+      if (receiptOrderId || ticketOrderId || refundTargetId || customizingItemId || digestOpen)
         return;
       const key = event.key.toLowerCase();
       if (key === 's' && !event.metaKey && !event.ctrlKey) {
@@ -1294,6 +1297,53 @@ const activeTicketCount = data.orders.reduce(
                 <p className="text-base-content/45 mt-0.5 text-xs italic">
                   {selectedOrder.source}
                 </p>
+              ) : null}
+              {selectedOrder ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1 text-xs">
+                    <span className="text-base-content/50 font-bold">Guests</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      className="input input-bordered input-xs w-14 font-mono"
+                      aria-label="Guest count"
+                      key={`guests-${selectedOrder.id}-${selectedOrder.guestCount ?? ''}`}
+                      defaultValue={selectedOrder.guestCount ?? ''}
+                      placeholder="—"
+                      onBlur={(event) => {
+                        const raw = event.target.value.trim();
+                        const count = raw === '' ? null : Number(raw);
+                        if ((count ?? undefined) === selectedOrder.guestCount) return;
+                        run(
+                          () =>
+                            pos.updateOrderDetails(selectedOrder.id, {
+                              guestCount: count,
+                            }),
+                          'Guest count updated.'
+                        );
+                      }}
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    className="input input-bordered input-xs w-44"
+                    placeholder="Check note — allergy, occasion..."
+                    aria-label="Check note"
+                    key={`note-${selectedOrder.id}-${selectedOrder.note ?? ''}`}
+                    defaultValue={selectedOrder.note ?? ''}
+                    onBlur={(event) => {
+                      if (event.target.value.trim() === (selectedOrder.note ?? '')) return;
+                      run(
+                        () =>
+                          pos.updateOrderDetails(selectedOrder.id, {
+                            note: event.target.value,
+                          }),
+                        'Check note updated.'
+                      );
+                    }}
+                  />
+                </div>
               ) : null}
               {selectedOrder ? (
                 <p className="text-base-content/35 mt-1 text-[10px] font-mono">
@@ -5409,6 +5459,11 @@ const activeTicketCount = data.orders.reduce(
             }>
             Inventory movements
           </button>
+          <button
+            className="btn btn-outline btn-xs ml-auto"
+            onClick={() => setDigestOpen(true)}>
+            <PiPrinter /> Print day digest
+          </button>
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <MetricCard
@@ -6494,6 +6549,48 @@ const activeTicketCount = data.orders.reduce(
                     </table>
                   </div>
                 </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Sales per cover</h2>
+            {(() => {
+              const report = coverAnalytics(data.orders);
+              if (report.checksWithCovers === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    Record guest counts on dine-in checks to build per-cover
+                    analytics.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div>
+                    <p className="text-base-content/50 text-xs">Covers</p>
+                    <p className="font-mono text-lg font-black">
+                      {report.totalCovers}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Net sales</p>
+                    <p className="font-mono text-lg font-black">
+                      {formatVnd(report.netSales)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Per cover</p>
+                    <p className="font-mono text-lg font-black">
+                      {formatVnd(Math.round(report.salesPerCover))}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Avg party</p>
+                    <p className="font-mono text-lg font-black">
+                      {report.averagePartySize.toFixed(1)}
+                    </p>
+                  </div>
+                </div>
               );
             })()}
           </Card>
@@ -7974,7 +8071,18 @@ const activeTicketCount = data.orders.reduce(
                         {order.tableId
                           ? ` · ${data.tables.find((table) => table.id === order.tableId)?.label ?? ''}`
                           : ''}
+                        {order.guestCount ? ` · ${order.guestCount} guests` : ''}
                       </p>
+                      {order.note ? (
+                        <p className="mt-1 rounded bg-warning/15 px-2 py-1 text-xs font-bold">
+                          {order.note}
+                        </p>
+                      ) : null}
+                      {order.rush ? (
+                        <p className="text-error mt-1 text-xs font-black">
+                          RUSH ORDER
+                        </p>
+                      ) : null}
                     </div>
                     {groups.length === 0 ? (
                       <p className="text-base-content/50 mt-4 text-center text-sm">
@@ -8158,6 +8266,151 @@ const activeTicketCount = data.orders.reduce(
             );
           })()
         : null}
+      {digestOpen ? (
+        <div className="modal modal-open">
+          <div className="modal-box max-w-lg">
+            <h2 className="text-xl font-black">End-of-day digest</h2>
+            <div className="print-area">
+              {(() => {
+                const isToday = (iso: string) => {
+                  const when = new Date(iso);
+                  const now = new Date();
+                  return (
+                    when.getFullYear() === now.getFullYear() &&
+                    when.getMonth() === now.getMonth() &&
+                    when.getDate() === now.getDate()
+                  );
+                };
+                const todaysOrders = data.orders.filter((order) =>
+                  isToday(order.openedAt)
+                );
+                const digest = dayDigest(data.orders, new Date());
+                const paymentsToday = paymentTotals(
+                  todaysOrders.filter((order) => order.status === 'completed')
+                );
+                const vat = vatSummary(
+                  todaysOrders.filter((order) => order.status === 'completed')
+                );
+                const items = topMenuItems(todaysOrders).slice(0, 5);
+                return (
+                  <div className="mt-3">
+                    <p className="text-base-content/50 text-xs">
+                      {data.restaurant.name} —{' '}
+                      {new Date().toLocaleDateString('en-US', {
+                        weekday: 'long',
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      })}
+                    </p>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      {(
+                        [
+                          ['Net sales', formatVnd(digest.netSales)],
+                          ['Orders', String(digest.orderCount)],
+                          [
+                            'Avg ticket',
+                            formatVnd(Math.round(digest.averageTicket)),
+                          ],
+                          ['Items sold', String(digest.itemsSold)],
+                          ['Tips', formatVnd(digest.tips)],
+                          [
+                            'vs yesterday',
+                            digest.salesDeltaPercent === null
+                              ? '—'
+                              : `${digest.salesDeltaPercent > 0 ? '+' : ''}${digest.salesDeltaPercent}%`,
+                          ],
+                        ] as const
+                      ).map(([label, value]) => (
+                        <div
+                          key={label}
+                          className="border-base-300 rounded-lg border p-2">
+                          <p className="text-base-content/50 text-xs">{label}</p>
+                          <p className="font-mono text-sm font-black">{value}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border-base-300 mt-3 border-t border-dashed pt-2">
+                      <h3 className="text-xs font-black uppercase tracking-wide">
+                        Payments
+                      </h3>
+                      <div className="mt-1 flex flex-wrap gap-2 text-xs">
+                        {Object.entries(paymentsToday).map(([method, amount]) => (
+                          <span key={method} className="font-mono">
+                            {method}: <b>{formatVnd(amount)}</b>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="border-base-300 mt-3 border-t border-dashed pt-2">
+                      <h3 className="text-xs font-black uppercase tracking-wide">
+                        VAT collected
+                      </h3>
+                      <div className="mt-1 space-y-1 text-xs">
+                        {vat.map((row) => (
+                          <div
+                            key={row.vatRate}
+                            className="flex justify-between font-mono">
+                            <span>
+                              {row.vatRate}% on {formatVnd(row.taxableSales)}
+                            </span>
+                            <span className="font-bold">
+                              {formatVnd(row.vatCollected)}
+                            </span>
+                          </div>
+                        ))}
+                        {vat.length === 0 ? (
+                          <p className="text-base-content/40">
+                            No taxable sales.
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                    {items.length > 0 ? (
+                      <div className="border-base-300 mt-3 border-t border-dashed pt-2">
+                        <h3 className="text-xs font-black uppercase tracking-wide">
+                          Top items
+                        </h3>
+                        <div className="mt-1 space-y-1 text-xs">
+                          {items.map((item) => (
+                            <div
+                              key={item.name}
+                              className="flex justify-between font-mono">
+                              <span>
+                                {item.quantity} × {item.name}
+                              </span>
+                              <span className="font-bold">
+                                {formatVnd(item.total)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="modal-action">
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setDigestOpen(false)}>
+                Close
+              </button>
+              <button
+                className="btn btn-neutral btn-sm"
+                onClick={() => window.print()}>
+                <PiPrinter /> Print
+              </button>
+            </div>
+          </div>
+          <div
+            className="modal-backdrop"
+            onClick={() => setDigestOpen(false)}
+          />
+        </div>
+      ) : null}
+
       {auditOrderId
         ? (() => {
             const order = data.orders.find(

@@ -134,3 +134,6 @@
 97. ~~loyalty tier multipliers~~ (done: regular 1.25×, vip 1.5× earn rates applied at accrual)
 98. ~~ready-time estimates~~ (done: predicted ready clock-time on in-flight kitchen lines from prep targets)
 99. ~~blind close~~ (done: optional hiding of expected cash until the shift is counted — profile setting, masking on dashboard and reports)
+100. ~~covers tracking~~ (done: guest counts per check — inline editing, kitchen ticket printing, sales-per-cover analytics)
+101. ~~printable day digest~~ (done: end-of-day print sheet — sales, payments, VAT, top items — in a print-stylesheet modal)
+102. ~~order notes~~ (done: free-text check notes with validation, editable inline, printed on kitchen tickets)

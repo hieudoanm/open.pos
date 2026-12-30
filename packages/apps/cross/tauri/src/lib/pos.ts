@@ -2614,3 +2614,30 @@ export function vatSummary(orders: Order[]): VatSummaryRow[] {
   }
   return [...rows.values()].sort((a, b) => b.vatRate - a.vatRate);
 }
+
+/** Sales-per-cover across completed dine-in checks with recorded guest counts. */
+export function coverAnalytics(orders: Order[]): {
+  totalCovers: number;
+  netSales: number;
+  salesPerCover: number;
+  averagePartySize: number;
+  checksWithCovers: number;
+} {
+  let totalCovers = 0;
+  let netSales = 0;
+  let checksWithCovers = 0;
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    if (!order.guestCount || order.guestCount <= 0) continue;
+    checksWithCovers += 1;
+    totalCovers += order.guestCount;
+    netSales += calculateOrderTotals(order).total;
+  }
+  return {
+    totalCovers,
+    netSales,
+    salesPerCover: totalCovers > 0 ? netSales / totalCovers : 0,
+    averagePartySize: checksWithCovers > 0 ? totalCovers / checksWithCovers : 0,
+    checksWithCovers,
+  };
+}

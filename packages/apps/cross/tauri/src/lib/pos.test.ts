@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  coverAnalytics,
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
@@ -2750,5 +2751,30 @@ describe('loyalty tier multipliers', () => {
     expect(loyaltyMultiplierForTier('new')).toBe(1);
     expect(loyaltyMultiplierForTier('regular')).toBe(1.25);
     expect(loyaltyMultiplierForTier('vip')).toBe(1.5);
+  });
+});
+
+describe('coverAnalytics', () => {
+  it('computes covers, sales per cover, and average party size', () => {
+    const orders: Order[] = [
+      { ...completed, id: 'c1', guestCount: 2 },
+      { ...completed, id: 'c2', guestCount: 4 },
+    ];
+    const report = coverAnalytics(orders);
+    expect(report.totalCovers).toBe(6);
+    expect(report.checksWithCovers).toBe(2);
+    expect(report.averagePartySize).toBeCloseTo(3);
+    expect(report.netSales).toBeCloseTo(
+      calculateOrderTotals(orders[0]).total + calculateOrderTotals(orders[1]).total
+    );
+    expect(report.salesPerCover).toBeCloseTo(report.netSales / 6);
+  });
+
+  it('ignores completed orders without guest counts and open orders', () => {
+    expect(coverAnalytics([{ ...completed, id: 'c3' }]).checksWithCovers).toBe(0);
+    expect(
+      coverAnalytics([{ ...active, id: 'c4', guestCount: 3 }]).checksWithCovers
+    ).toBe(0);
+    expect(coverAnalytics([]).salesPerCover).toBe(0);
   });
 });
