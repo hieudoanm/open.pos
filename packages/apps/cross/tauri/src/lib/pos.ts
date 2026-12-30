@@ -1413,3 +1413,97 @@ export function prepTargetPerformance(data: WorkspaceData): PrepTargetRow[] {
     }))
     .sort((a, b) => b.lines - a.lines);
 }
+
+export type MenuEngineeringClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
+
+export interface MenuEngineeringRow {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  unitMargin: number;
+  popularityShare: number;
+  classification: MenuEngineeringClass;
+}
+
+export function menuEngineering(
+  orders: Order[],
+  menuItems: MenuItem[],
+  ingredients: Ingredient[]
+): MenuEngineeringRow[] {
+  const margins = marginReport(orders, menuItems, ingredients).filter(
+    (row) => row.quantity > 0
+  );
+  if (margins.length === 0) return [];
+  const totalQuantity = margins.reduce((sum, row) => sum + row.quantity, 0);
+  const totalMargin = margins.reduce((sum, row) => sum + row.margin, 0);
+  if (totalQuantity === 0) return [];
+  const avgUnitMargin = totalMargin / totalQuantity;
+  // classic 70% rule: an item is "popular" when its share of units sold
+  // reaches 70% of the mean share across the menu
+  const popularityThreshold = (1 / margins.length) * 0.7;
+  return margins
+    .map((row) => {
+      const unitMargin = row.margin / row.quantity;
+      const popularityShare = row.quantity / totalQuantity;
+      const popular = popularityShare >= popularityThreshold;
+      const profitable = unitMargin >= avgUnitMargin;
+      const classification: MenuEngineeringClass = popular
+        ? profitable
+          ? 'star'
+          : 'plowhorse'
+        : profitable
+          ? 'puzzle'
+          : 'dog';
+      return {
+        menuItemId: row.menuItemId,
+        name: row.name,
+        quantity: row.quantity,
+        unitMargin,
+        popularityShare,
+        classification,
+      };
+    })
+    .sort((a, b) => b.quantity - a.quantity);
+}
+
+export interface ExpiryValueRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  onHand: number;
+  unitCost: number;
+  value: number;
+  expiryDate: string;
+  daysUntilExpiry: number;
+  state: 'expired' | 'critical' | 'warning';
+}
+
+export function expiryValueReport(
+  data: WorkspaceData,
+  now: Date = new Date()
+): ExpiryValueRow[] {
+  const rows: ExpiryValueRow[] = [];
+  for (const ingredient of data.ingredients) {
+    if (!ingredient.expiryDate || ingredient.onHand <= 0) continue;
+    const expiry = new Date(`${ingredient.expiryDate}T23:59:59`);
+    if (Number.isNaN(expiry.getTime())) continue;
+    const days = Math.floor(
+      (expiry.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)
+    );
+    const state =
+      days < 0 ? 'expired' : days <= 7 ? 'critical' : days <= 30 ? 'warning' : null;
+    if (!state) continue;
+    rows.push({
+      ingredientId: ingredient.id,
+      name: ingredient.name,
+      unit: ingredient.unit,
+      onHand: ingredient.onHand,
+      unitCost: ingredient.unitCost,
+      value: ingredient.onHand * ingredient.unitCost,
+      expiryDate: ingredient.expiryDate,
+      daysUntilExpiry: days,
+      state,
+    });
+  }
+  return rows.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
+}

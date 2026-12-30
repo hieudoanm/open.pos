@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  menuEngineering,
+  expiryValueReport,
   prepTargetPerformance,
   priceForChannel,
   expiryState,
@@ -1585,5 +1587,67 @@ describe('prepTargetPerformance', () => {
     const row = rows.find((entry) => entry.station === order.lines[0].station)!;
     expect(row.withinTarget).toBe(1);
     expect(row.overTarget).toBe(0);
+  });
+});
+
+describe('menuEngineering', () => {
+  it('classifies items into quadrants by popularity and margin', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    )!;
+    // only one item sells heavily with high margin, others marginal
+    order.lines = order.lines.map((line, index) => ({
+      ...line,
+      quantity: index === 0 ? 100 : 1,
+      unitPrice: 100_000,
+      status: 'served' as const,
+    }));
+    data.orders = [order];
+    const rows = menuEngineering(data.orders, data.menuItems, data.ingredients);
+    expect(rows.length).toBe(order.lines.length);
+    const top = rows[0];
+    expect(top.quantity).toBe(100);
+    expect(['star', 'plowhorse']).toContain(top.classification);
+    // low-volume items are never stars
+    const tail = rows.at(-1)!;
+    expect(['puzzle', 'dog']).toContain(tail.classification);
+  });
+
+  it('returns empty without completed orders', () => {
+    const data = createSeedWorkspace();
+    data.orders = [];
+    expect(menuEngineering(data.orders, data.menuItems, data.ingredients)).toEqual([]);
+  });
+});
+
+describe('expiryValueReport', () => {
+  const now = new Date('2026-01-10T12:00:00');
+
+  it('values stock expiring within 30 days', () => {
+    const data = createSeedWorkspace();
+    data.ingredients = data.ingredients.slice(0, 3).map((ingredient, index) => ({
+      ...ingredient,
+      onHand: 100,
+      unitCost: 10,
+      expiryDate: ['2026-01-05', '2026-01-15', '2026-03-01'][index],
+    }));
+    const rows = expiryValueReport(data, now);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].daysUntilExpiry).toBeLessThan(0);
+    expect(rows[0].state).toBe('expired');
+    expect(rows[0].value).toBe(1000);
+    expect(rows[1].state).toBe('critical');
+  });
+
+  it('ignores zero-stock and far-future ingredients', () => {
+    const data = createSeedWorkspace();
+    data.ingredients = data.ingredients.slice(0, 2).map((ingredient, index) => ({
+      ...ingredient,
+      onHand: index === 0 ? 0 : 100,
+      expiryDate: '2026-01-12',
+    }));
+    const rows = expiryValueReport(data, now);
+    expect(rows).toHaveLength(1);
   });
 });

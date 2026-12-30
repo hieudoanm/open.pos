@@ -67,6 +67,8 @@ export interface CreateOrderInput {
   customerId?: string;
   source?: string;
   staffId?: string;
+  deliveryAddress?: string;
+  deliveryPhone?: string;
 }
 
 export interface CloseOrderInput {
@@ -82,6 +84,8 @@ export interface PosState {
   clearHydrationError: () => void;
   data: WorkspaceData;
   createOrder: (input: CreateOrderInput) => string;
+  dispatchDelivery: (orderId: string, driverName: string) => void;
+  markDelivered: (orderId: string) => void;
   addLine: (
     orderId: string,
     menuItemId: string,
@@ -411,6 +415,12 @@ export function usePos(): PosState {
       if (input.channel === 'dineIn' && !input.tableId) {
         throw new Error('Dine-in orders require a table.');
       }
+      if (
+        input.channel === 'delivery' &&
+        !(input.deliveryAddress ?? '').trim()
+      ) {
+        throw new Error('Delivery orders require an address.');
+      }
       const table = data.tables.find(
         (candidate) => candidate.id === input.tableId
       );
@@ -441,6 +451,14 @@ export function usePos(): PosState {
         openedAt: new Date().toISOString(),
         source: input.source,
         staffId: input.staffId,
+        deliveryAddress:
+          input.channel === 'delivery'
+            ? input.deliveryAddress?.trim()
+            : undefined,
+        deliveryPhone:
+          input.channel === 'delivery'
+            ? input.deliveryPhone?.trim() || undefined
+            : undefined,
       };
       setData((current) => {
         const next = {
@@ -1172,6 +1190,57 @@ export function usePos(): PosState {
       ),
     }));
   }, []);
+
+  const dispatchDelivery = useCallback(
+    (orderId: string, driverName: string) => {
+      const order = data.orders.find((candidate) => candidate.id === orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.channel !== 'delivery') {
+        throw new Error('Only delivery orders can be dispatched.');
+      }
+      if (!activeOrder(order)) {
+        throw new Error('Order is no longer active.');
+      }
+      if (!driverName.trim()) throw new Error('Driver name is required.');
+      if (order.dispatchedAt) {
+        throw new Error('Order is already dispatched.');
+      }
+      const dispatchedAt = new Date().toISOString();
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, driverName: driverName.trim(), dispatchedAt }
+            : candidate
+        ),
+      }));
+    },
+    [data.orders]
+  );
+
+  const markDelivered = useCallback(
+    (orderId: string) => {
+      const order = data.orders.find((candidate) => candidate.id === orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.channel !== 'delivery') {
+        throw new Error('Only delivery orders can be delivered.');
+      }
+      if (!order.dispatchedAt) {
+        throw new Error('Order must be dispatched before delivery.');
+      }
+      if (order.deliveredAt) {
+        throw new Error('Order is already delivered.');
+      }
+      const deliveredAt = new Date().toISOString();
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId ? { ...candidate, deliveredAt } : candidate
+        ),
+      }));
+    },
+    [data.orders]
+  );
 
   const closeOrder = useCallback(
     (orderId: string, discountAmount: number) => {
@@ -2676,6 +2745,8 @@ export function usePos(): PosState {
     clearHydrationError,
     data,
     createOrder,
+    dispatchDelivery,
+    markDelivered,
     addLine,
     updateLineQuantity,
     removeLine,

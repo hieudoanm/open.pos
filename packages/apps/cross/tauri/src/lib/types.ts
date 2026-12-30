@@ -127,6 +127,11 @@ export interface Order {
   lines: OrderLine[];
   discountAmount: number;
   serviceChargeRate: number;
+  deliveryAddress?: string;
+  deliveryPhone?: string;
+  driverName?: string;
+  dispatchedAt?: string;
+  deliveredAt?: string;
   serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
   tips?: Tip[];

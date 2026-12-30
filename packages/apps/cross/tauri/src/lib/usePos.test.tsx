@@ -2418,3 +2418,102 @@ describe('secondCheapestFree promotions', () => {
     ).toThrow(/Buy quantity/);
   });
 });
+
+describe('delivery dispatch', () => {
+  const createDelivery = (
+    result: Awaited<ReturnType<typeof setup>>['result']
+  ) => {
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'delivery',
+        deliveryAddress: '12 Nguyen Hue, D1',
+        deliveryPhone: '0901234567',
+      });
+    });
+    return orderId;
+  };
+
+  it('requires an address for delivery orders', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.createOrder({ channel: 'delivery' });
+      })
+    ).toThrow(/address/);
+  });
+
+  it('stores address and phone on the order', async () => {
+    const { result } = await setup();
+    const orderId = createDelivery(result);
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.deliveryAddress).toBe('12 Nguyen Hue, D1');
+    expect(order?.deliveryPhone).toBe('0901234567');
+  });
+
+  it('dispatches with a driver and marks delivered', async () => {
+    const { result } = await setup();
+    const orderId = createDelivery(result);
+    act(() => {
+      result.current.dispatchDelivery(orderId, 'Minh');
+    });
+    let order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.driverName).toBe('Minh');
+    expect(order?.dispatchedAt).toBeTruthy();
+    act(() => {
+      result.current.markDelivered(orderId);
+    });
+    order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    );
+    expect(order?.deliveredAt).toBeTruthy();
+  });
+
+  it('rejects delivery before dispatch', async () => {
+    const { result } = await setup();
+    const orderId = createDelivery(result);
+    expect(() =>
+      act(() => {
+        result.current.markDelivered(orderId);
+      })
+    ).toThrow(/dispatched/);
+  });
+
+  it('rejects dispatch without a driver or twice', async () => {
+    const { result } = await setup();
+    const orderId = createDelivery(result);
+    expect(() =>
+      act(() => {
+        result.current.dispatchDelivery(orderId, '  ');
+      })
+    ).toThrow(/Driver/);
+    act(() => {
+      result.current.dispatchDelivery(orderId, 'Minh');
+    });
+    expect(() =>
+      act(() => {
+        result.current.dispatchDelivery(orderId, 'Other');
+      })
+    ).toThrow(/already dispatched/);
+  });
+
+  it('rejects dispatching non-delivery orders', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    expect(() =>
+      act(() => {
+        result.current.dispatchDelivery(orderId, 'Minh');
+      })
+    ).toThrow(/delivery/);
+  });
+});

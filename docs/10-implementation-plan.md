@@ -88,6 +88,9 @@
 58. ~~second-cheapest-free promos~~ (done: group discounts on the second-cheapest unit)
 59. ~~prep performance analytics~~ (done: actual vs target minutes per station)
 60. ~~stocktake sheets~~ (done: batch count with single-reference variances)
+61. ~~delivery dispatch~~ (done: address capture, driver assignment, delivery tracking)
+62. ~~menu engineering~~ (done: popularity-vs-margin quadrant analysis)
+63. ~~expiry value at risk~~ (done: stock value expiring within 30 days)
 
 ## Next vertical slices
 

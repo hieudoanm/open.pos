@@ -36,6 +36,8 @@ import {
 import {
   buildLossReport,
   expiryState,
+  expiryValueReport,
+  menuEngineering,
   prepTargetPerformance,
   staffPerformance,
   tableTurnReport,
@@ -340,6 +342,8 @@ export default function PosApp() {
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [registerChannel, setRegisterChannel] =
     useState<OrderChannel>('dineIn');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryPhone, setDeliveryPhone] = useState('');
   const [registerTableId, setRegisterTableId] = useState('table-a1');
   const [registerCustomerId, setRegisterCustomerId] =
     useState('customer-guest');
@@ -990,6 +994,8 @@ const activeTicketCount = data.orders.reduce(
       run(() => {
         const id = pos.createOrder({
           channel: registerChannel,
+          deliveryAddress: deliveryAddress || undefined,
+          deliveryPhone: deliveryPhone || undefined,
           tableId: registerChannel === 'dineIn' ? registerTableId : undefined,
           customerId: registerCustomerId,
           staffId: operatorId || undefined,
@@ -1056,6 +1062,26 @@ const activeTicketCount = data.orders.reduce(
                   ))}
                 </select>
               </label>
+              {registerChannel === 'delivery' ? (
+                <>
+                  <input
+                    className="input input-bordered input-sm self-end"
+                    placeholder="Delivery address"
+                    aria-label="Delivery address"
+                    value={deliveryAddress}
+                    onChange={(event) =>
+                      setDeliveryAddress(event.target.value)
+                    }
+                  />
+                  <input
+                    className="input input-bordered input-sm self-end"
+                    placeholder="Phone (optional)"
+                    aria-label="Delivery phone"
+                    value={deliveryPhone}
+                    onChange={(event) => setDeliveryPhone(event.target.value)}
+                  />
+                </>
+              ) : null}
               <button className="btn btn-primary btn-sm self-end" type="submit">
                 <PiPlus /> Create
               </button>
@@ -2719,6 +2745,105 @@ const activeTicketCount = data.orders.reduce(
       <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
         <div className="space-y-5">
           <Card>
+            <h2 className="text-lg font-black">Delivery dispatch</h2>
+            {(() => {
+              const deliveries = data.orders
+                .filter(
+                  (order) =>
+                    order.channel === 'delivery' &&
+                    order.status !== 'cancelled' &&
+                    order.status !== 'completed' &&
+                    !order.deliveredAt
+                )
+                .sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+              if (deliveries.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-3 text-sm">
+                    No active deliveries.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 space-y-3">
+                  {deliveries.map((order) => (
+                    <article
+                      key={order.id}
+                      className="border-base-300 rounded-xl border p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-mono text-sm font-bold">
+                          {order.number}
+                        </p>
+                        <span
+                          className={cx(
+                            'badge badge-sm',
+                            order.dispatchedAt
+                              ? 'badge-info'
+                              : 'badge-warning'
+                          )}>
+                          {order.dispatchedAt ? 'out for delivery' : 'pending'}
+                        </span>
+                      </div>
+                      <p className="text-base-content/60 mt-1 text-xs">
+                        {order.deliveryAddress ?? '—'}
+                        {order.deliveryPhone ? ` · ${order.deliveryPhone}` : ''}
+                      </p>
+                      {order.dispatchedAt ? (
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="text-base-content/50 text-xs">
+                            {order.driverName} · out{' '}
+                            {Math.max(
+                              0,
+                              Math.round(
+                                (now.getTime() -
+                                  new Date(order.dispatchedAt).getTime()) /
+                                  60000
+                              )
+                            )}{' '}
+                            min
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-success btn-xs"
+                            onClick={() =>
+                              run(
+                                () => pos.markDelivered(order.id),
+                                'Marked delivered.'
+                              )
+                            }>
+                            Delivered
+                          </button>
+                        </div>
+                      ) : (
+                        <form
+                          className="mt-2 flex items-center gap-2"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const input = event.currentTarget.elements.namedItem(
+                              `driver-${order.id}`
+                            ) as HTMLInputElement;
+                            run(
+                              () => pos.dispatchDelivery(order.id, input.value),
+                              'Dispatched.'
+                            );
+                          }}>
+                          <input
+                            className="input input-bordered input-xs flex-1"
+                            placeholder="Driver name"
+                            aria-label={`Driver for ${order.number}`}
+                            name={`driver-${order.id}`}
+                          />
+                          <button className="btn btn-primary btn-xs" type="submit">
+                            Dispatch
+                          </button>
+                        </form>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Import online order</h2>
             <p className="text-base-content/50 mt-1 text-xs">
               Paste a webhook-style JSON payload from a delivery aggregator or
@@ -3981,6 +4106,58 @@ const activeTicketCount = data.orders.reduce(
             ) : null}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Expiry value at risk</h2>
+            {(() => {
+              const rows = expiryValueReport(data, now);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-3 text-sm">
+                    Nothing expiring within 30 days.
+                  </p>
+                );
+              }
+              const totalValue = rows.reduce((sum, row) => sum + row.value, 0);
+              return (
+                <>
+                  <p className="mt-2 text-sm">
+                    <span className="font-mono font-bold text-error">
+                      {formatVnd(totalValue)}
+                    </span>{' '}
+                    of stock expiring within 30 days
+                  </p>
+                  <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
+                    {rows.map((row) => (
+                      <div
+                        key={row.ingredientId}
+                        className="border-base-300 flex items-center justify-between gap-2 rounded-xl border px-3 py-2">
+                        <div>
+                          <p className="text-sm font-bold">{row.name}</p>
+                          <p className="text-base-content/50 font-mono text-xs">
+                            {row.onHand.toLocaleString('vi-VN')} {row.unit} ·{' '}
+                            {formatVnd(row.value)}
+                          </p>
+                        </div>
+                        <span
+                          className={cx(
+                            'badge badge-sm',
+                            row.state === 'expired'
+                              ? 'badge-error'
+                              : row.state === 'critical'
+                                ? 'badge-warning'
+                                : 'badge-ghost'
+                          )}>
+                          {row.daysUntilExpiry < 0
+                            ? `expired ${-row.daysUntilExpiry}d ago`
+                            : `${row.daysUntilExpiry}d left`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Recent movements</h2>
             <div className="mt-3 max-h-72 space-y-3 overflow-y-auto">
               {data.stockMovements.slice(0, 12).map((movement) => {
@@ -5173,6 +5350,69 @@ const activeTicketCount = data.orders.reduce(
                                 %
                               </span>
                             )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Menu engineering</h2>
+            {(() => {
+              const rows = menuEngineering(
+                data.orders,
+                data.menuItems,
+                data.ingredients
+              );
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed sales yet.
+                  </p>
+                );
+              }
+              const badgeFor: Record<string, string> = {
+                star: 'badge-success',
+                plowhorse: 'badge-info',
+                puzzle: 'badge-warning',
+                dog: 'badge-error',
+              };
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th className="text-right">Qty</th>
+                        <th className="text-right">Unit margin</th>
+                        <th className="text-right">Share</th>
+                        <th>Class</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.menuItemId}>
+                          <td>{row.name}</td>
+                          <td className="text-right font-mono">
+                            {row.quantity}
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(Math.round(row.unitMargin))}
+                          </td>
+                          <td className="text-right font-mono">
+                            {(row.popularityShare * 100).toFixed(1)}%
+                          </td>
+                          <td>
+                            <span
+                              className={cx(
+                                'badge badge-sm',
+                                badgeFor[row.classification]
+                              )}>
+                              {row.classification}
+                            </span>
                           </td>
                         </tr>
                       ))}
