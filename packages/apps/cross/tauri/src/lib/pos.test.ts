@@ -67,6 +67,9 @@ import {
   modifierAnalytics,
   reservationPatterns,
   stationLoadReport,
+  stockDepletion,
+  usageVariance,
+  lossControlReport,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2245,5 +2248,164 @@ describe('stationLoadReport', () => {
     expect(rows[0].lines).toBe(3);
     expect(rows[0].peakHour).toBe(12);
     expect(rows[0].peakItems).toBe(6);
+  });
+});
+
+describe('stockDepletion', () => {
+  it('computes days remaining from trailing usage', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const ingredient = data.ingredients[0];
+    data.stockMovements = [
+      {
+        id: 'mv-1',
+        ingredientId: ingredient.id,
+        type: 'usage',
+        quantity: -28,
+        reference: 'o1',
+        note: '',
+        createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    ];
+    const rows = stockDepletion(data, now, 14);
+    const row = rows.find((candidate) => candidate.ingredientId === ingredient.id)!;
+    expect(row.dailyUsage).toBeCloseTo(2);
+    expect(row.daysRemaining).toBeCloseTo(ingredient.onHand / 2);
+  });
+
+  it('returns null days for unused ingredients and ignores old movements', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const ingredient = data.ingredients[0];
+    data.stockMovements = [
+      {
+        id: 'mv-1',
+        ingredientId: ingredient.id,
+        type: 'usage',
+        quantity: -50,
+        reference: 'o1',
+        note: '',
+        createdAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    ];
+    const rows = stockDepletion(data, now, 14);
+    expect(rows.find((row) => row.ingredientId === ingredient.id)?.daysRemaining).toBeNull();
+  });
+});
+
+describe('usageVariance', () => {
+  it('compares theoretical recipe usage against recorded usage', () => {
+    const data = createSeedWorkspace();
+    const completed = data.orders.filter((order) => order.status === 'completed');
+    expect(completed.length).toBeGreaterThan(0);
+    const rows = usageVariance(data);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.variance).toBeCloseTo(row.actualUsage - row.theoretical);
+    }
+  });
+
+  it('flags over-use with positive variance percent', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find((candidate) => candidate.status === 'completed')!;
+    const item = data.menuItems.find(
+      (candidate) => candidate.id === order.lines[0].menuItemId
+    )!;
+    expect(item.recipe.length).toBeGreaterThan(0);
+    const recipeLine = item.recipe[0];
+    data.orders = [
+      {
+        ...order,
+        lines: [{ ...order.lines[0], quantity: 10, modifiers: [] }],
+      },
+    ];
+    const theoretical = recipeLine.quantity * 10;
+    data.stockMovements = [
+      {
+        id: 'mv-u',
+        ingredientId: recipeLine.ingredientId,
+        type: 'usage',
+        quantity: -(theoretical * 2),
+        reference: order.id,
+        note: '',
+        createdAt: '2026-01-05T12:00:00',
+      },
+    ];
+    const rows = usageVariance(data);
+    const row = rows.find(
+      (candidate) => candidate.ingredientId === recipeLine.ingredientId
+    )!;
+    expect(row.theoretical).toBeCloseTo(theoretical);
+    expect(row.actualUsage).toBeCloseTo(theoretical * 2);
+    expect(row.variancePercent).toBeCloseTo(100);
+  });
+});
+
+describe('lossControlReport', () => {
+  it('aggregates voids, refunds and discounts per operator', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders[0];
+    data.orders = [
+      {
+        ...base,
+        id: 'o1',
+        staffId: 'staff-test',
+        discountAmount: 5000,
+        lines: [
+          {
+            ...base.lines[0],
+            status: 'cancelled',
+            quantity: 2,
+            unitPrice: 20000,
+            modifiers: [],
+            discountAmount: 0,
+          },
+        ],
+        refunds: [
+          {
+            id: 'r1',
+            lines: [],
+            method: 'cash',
+            amount: 15000,
+            note: '',
+            createdAt: '2026-01-05T12:00:00',
+          },
+        ],
+      },
+    ];
+    data.staff = [
+      {
+        id: 'staff-test',
+        name: 'Test Operator',
+        role: 'cashier',
+        pin: '1234',
+        active: true,
+      } as never,
+    ];
+    const rows = lossControlReport(data.orders, data.staff);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].staffName).toBe('Test Operator');
+    expect(rows[0].voids).toBe(1);
+    expect(rows[0].voidValue).toBe(40000);
+    expect(rows[0].refunds).toBe(1);
+    expect(rows[0].refundValue).toBe(15000);
+    expect(rows[0].discounts).toBe(5000);
+  });
+
+  it('excludes clean orders entirely', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders[0];
+    const rows = lossControlReport(
+      [
+        {
+          ...base,
+          discountAmount: 0,
+          lines: base.lines.map((line) => ({ ...line, discountAmount: 0 })),
+          refunds: [],
+        },
+      ],
+      data.staff
+    );
+    expect(rows).toHaveLength(0);
   });
 });

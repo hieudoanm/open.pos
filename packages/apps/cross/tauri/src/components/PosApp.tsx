@@ -44,6 +44,9 @@ import {
   modifierAnalytics,
   reservationPatterns,
   stationLoadReport,
+  stockDepletion,
+  usageVariance,
+  lossControlReport,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -6125,6 +6128,183 @@ const activeTicketCount = data.orders.reduce(
                     </tbody>
                   </table>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Loss control</h2>
+            {(() => {
+              const rows = lossControlReport(data.orders, data.staff);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No voids, refunds or discounts recorded.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Operator</th>
+                        <th className="text-right">Voids</th>
+                        <th className="text-right">Void value</th>
+                        <th className="text-right">Refunds</th>
+                        <th className="text-right">Discounts</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.staffId ?? 'unattributed'}>
+                          <td className="font-bold">{row.staffName}</td>
+                          <td className="text-right font-mono">{row.voids}</td>
+                          <td
+                            className={cx(
+                              'text-right font-mono',
+                              row.voidValue > 0 ? 'text-error' : ''
+                            )}>
+                            {formatVnd(row.voidValue)}
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.refunds} ({formatVnd(row.refundValue)})
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.discounts)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Usage variance</h2>
+            {(() => {
+              const rows = usageVariance(data).slice(0, 10);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No consumption data yet.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    Recorded usage minus theoretical recipe consumption —
+                    positive variance means over-use or unrecorded waste.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Ingredient</th>
+                          <th className="text-right">Theoretical</th>
+                          <th className="text-right">Actual</th>
+                          <th className="text-right">Variance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row.ingredientId}>
+                            <td>{row.name}</td>
+                            <td className="text-right font-mono">
+                              {row.theoretical.toFixed(1)} {row.unit}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.actualUsage.toFixed(1)} {row.unit}
+                            </td>
+                            <td className="text-right">
+                              <span
+                                className={cx(
+                                  'badge badge-sm',
+                                  row.variancePercent !== null &&
+                                    row.variancePercent > 10
+                                    ? 'badge-error'
+                                    : row.variance > 0
+                                      ? 'badge-warning'
+                                      : 'badge-ghost'
+                                )}>
+                                {row.variance > 0 ? '+' : ''}
+                                {row.variance.toFixed(1)}
+                                {row.variancePercent !== null
+                                  ? ` (${row.variancePercent.toFixed(0)}%)`
+                                  : ''}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Stock depletion forecast</h2>
+            {(() => {
+              const rows = stockDepletion(data, now).slice(0, 10);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No ingredients configured.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    Days of stock remaining at the trailing 14-day usage rate.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Ingredient</th>
+                          <th className="text-right">On hand</th>
+                          <th className="text-right">Daily use</th>
+                          <th className="text-right">Days left</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row.ingredientId}>
+                            <td>{row.name}</td>
+                            <td className="text-right font-mono">
+                              {row.onHand} {row.unit}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.dailyUsage.toFixed(1)}
+                            </td>
+                            <td className="text-right">
+                              {row.daysRemaining === null ? (
+                                <span className="badge badge-ghost badge-sm">
+                                  no usage
+                                </span>
+                              ) : (
+                                <span
+                                  className={cx(
+                                    'badge badge-sm',
+                                    row.daysRemaining < 3
+                                      ? 'badge-error'
+                                      : row.daysRemaining < 7
+                                        ? 'badge-warning'
+                                        : 'badge-ghost'
+                                  )}>
+                                  {row.daysRemaining.toFixed(1)}d
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               );
             })()}
           </Card>

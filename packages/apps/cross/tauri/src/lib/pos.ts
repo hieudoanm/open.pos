@@ -2138,3 +2138,179 @@ export function stationLoadReport(
     })
     .sort((a, b) => b.items - a.items);
 }
+
+export interface StockDepletionRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  onHand: number;
+  dailyUsage: number;
+  daysRemaining: number | null;
+  reorderPoint: number;
+}
+
+/** Days of stock remaining per ingredient from trailing-14-day usage velocity. */
+export function stockDepletion(
+  data: WorkspaceData,
+  now: Date = new Date(),
+  windowDays = 14
+): StockDepletionRow[] {
+  const since = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
+  const usageByIngredient = new Map<string, number>();
+  for (const movement of data.stockMovements) {
+    if (movement.type !== 'usage') continue;
+    if (new Date(movement.createdAt) < since) continue;
+    usageByIngredient.set(
+      movement.ingredientId,
+      (usageByIngredient.get(movement.ingredientId) ?? 0) +
+        Math.abs(movement.quantity)
+    );
+  }
+  return data.ingredients
+    .map((ingredient) => {
+      const usage = usageByIngredient.get(ingredient.id) ?? 0;
+      const dailyUsage = usage / windowDays;
+      return {
+        ingredientId: ingredient.id,
+        name: ingredient.name,
+        unit: ingredient.unit,
+        onHand: ingredient.onHand,
+        dailyUsage,
+        daysRemaining:
+          dailyUsage > 0 ? ingredient.onHand / dailyUsage : null,
+        reorderPoint: ingredient.reorderPoint,
+      };
+    })
+    .sort((a, b) => (a.daysRemaining ?? Infinity) - (b.daysRemaining ?? Infinity));
+}
+
+export interface UsageVarianceRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  theoretical: number;
+  actualUsage: number;
+  waste: number;
+  variance: number;
+  variancePercent: number | null;
+}
+
+/**
+ * Theoretical consumption (completed-order recipes) versus recorded usage and
+ * waste — the over/under-use control report.
+ */
+export function usageVariance(data: WorkspaceData): UsageVarianceRow[] {
+  const theoreticalByIngredient = new Map<string, number>();
+  for (const order of data.orders) {
+    if (order.status !== 'completed') continue;
+    const usage = usageForOrder(order, data.menuItems);
+    for (const [ingredientId, quantity] of Object.entries(usage)) {
+      theoreticalByIngredient.set(
+        ingredientId,
+        (theoreticalByIngredient.get(ingredientId) ?? 0) + quantity
+      );
+    }
+  }
+  const actualByIngredient = new Map<string, { usage: number; waste: number }>();
+  for (const movement of data.stockMovements) {
+    if (movement.type !== 'usage' && movement.type !== 'waste') continue;
+    const row = actualByIngredient.get(movement.ingredientId) ?? {
+      usage: 0,
+      waste: 0,
+    };
+    if (movement.type === 'usage') row.usage += Math.abs(movement.quantity);
+    else row.waste += Math.abs(movement.quantity);
+    actualByIngredient.set(movement.ingredientId, row);
+  }
+  const ingredientIds = new Set([
+    ...theoreticalByIngredient.keys(),
+    ...actualByIngredient.keys(),
+  ]);
+  return [...ingredientIds]
+    .map((ingredientId) => {
+      const ingredient = data.ingredients.find(
+        (candidate) => candidate.id === ingredientId
+      );
+      const theoretical = theoreticalByIngredient.get(ingredientId) ?? 0;
+      const actual = actualByIngredient.get(ingredientId) ?? {
+        usage: 0,
+        waste: 0,
+      };
+      const variance = actual.usage - theoretical;
+      return {
+        ingredientId,
+        name: ingredient?.name ?? ingredientId,
+        unit: ingredient?.unit ?? '',
+        theoretical,
+        actualUsage: actual.usage,
+        waste: actual.waste,
+        variance,
+        variancePercent:
+          theoretical > 0 ? (variance / theoretical) * 100 : null,
+      };
+    })
+    .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance));
+}
+
+export interface LossControlRow {
+  staffId: string | undefined;
+  staffName: string;
+  voids: number;
+  voidValue: number;
+  refunds: number;
+  refundValue: number;
+  discounts: number;
+}
+
+/** Loss-control audit per operator: voids, refunds and discounts granted. */
+export function lossControlReport(
+  orders: Order[],
+  staff: StaffMember[] | undefined
+): LossControlRow[] {
+  const rows = new Map<string, LossControlRow>();
+  const nameFor = (staffId: string | undefined) =>
+    staff?.find((member) => member.id === staffId)?.name ??
+    (staffId ? staffId : 'Unattributed');
+  const rowFor = (staffId: string | undefined) => {
+    const key = staffId ?? '';
+    let row = rows.get(key);
+    if (!row) {
+      row = {
+        staffId,
+        staffName: nameFor(staffId),
+        voids: 0,
+        voidValue: 0,
+        refunds: 0,
+        refundValue: 0,
+        discounts: 0,
+      };
+      rows.set(key, row);
+    }
+    return row;
+  };
+  for (const order of orders) {
+    const row = rowFor(order.staffId);
+    for (const line of order.lines) {
+      if (line.status !== 'cancelled') continue;
+      row.voids += 1;
+      const lineNet =
+        line.quantity *
+          (line.unitPrice +
+            line.modifiers.reduce((sum, modifier) => sum + modifier.priceDelta, 0)) -
+        (line.discountAmount ?? 0);
+      row.voidValue += lineNet;
+    }
+    for (const refund of order.refunds ?? []) {
+      row.refunds += 1;
+      row.refundValue += refund.amount;
+    }
+    row.discounts +=
+      order.discountAmount +
+      order.lines.reduce((sum, line) => sum + (line.discountAmount ?? 0), 0);
+  }
+  return [...rows.values()]
+    .filter(
+      (row) => row.voids > 0 || row.refunds > 0 || row.discounts > 0
+    )
+    .sort((a, b) => b.voidValue + b.refundValue - (a.voidValue + a.refundValue));
+}

@@ -119,3 +119,6 @@
 82. ~~line transfer between checks~~ (done: split mode targets any same-channel active check — moves lines onto an existing check or a new split, preserving production status)
 83. ~~sku quick-entry~~ (done: exact-SKU + Enter in register search opens the item customizer — scan-gun friendly)
 84. ~~kitchen ticket reprint~~ (done: per-ticket reprint action on kitchen display line cards reopening the printable production ticket)
+85. ~~stock depletion forecast~~ (done: days-of-stock remaining per ingredient at trailing-14-day usage velocity)
+86. ~~usage variance~~ (done: theoretical recipe consumption vs recorded usage — over/under-use control report)
+87. ~~loss control audit~~ (done: per-operator void/refund/discount exposure table)
