@@ -12,12 +12,14 @@ on:
       - '.github/workflows/ci-cross-tauri.yaml'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
+      - 'rust-toolchain.toml'
   pull_request:
     paths:
       - 'packages/apps/cross/tauri/**'
       - '.github/workflows/ci-cross-tauri.yaml'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
+      - 'rust-toolchain.toml'
   workflow_dispatch:
 
 concurrency:
