@@ -39,10 +39,16 @@
 15. ~~resilient UI states~~ (done: skeleton loading, empty states, error
     boundary, corrupted-workspace recovery)
 
+16. ~~staff directory, PIN sign-in and operator attribution~~ (done);
+    role-based action gating remains
+17. ~~void/cancellation reason audit~~ (done)
+18. ~~register menu search~~ (done)
+
 ## Next vertical slices
 
 1. advanced promotion rules (buy-X-get-Y, bundles, time-based pricing)
 2. ingredient internal transfer and supplier receipt workflows
+3. role-based permission gating for manager-only actions
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
 5. hardware integration (receipt printers, cash drawers, kitchen buzzers)

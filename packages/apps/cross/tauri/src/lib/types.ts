@@ -90,6 +90,7 @@ export interface OrderLine {
   status: LineStatus;
   sentAt?: string;
   discountAmount?: number;
+  cancelReason?: string;
 }
 
 export interface Payment {
@@ -112,6 +113,8 @@ export interface Order {
   serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
   appliedPromotions?: AppliedPromotion[];
+  staffId?: string;
+  cancelReason?: string;
   openedAt: string;
   closedAt?: string;
   source?: string;
@@ -193,6 +196,16 @@ export interface OnlineInboxOrder {
 
 export type ServiceChargeByChannel = Partial<Record<OrderChannel, number>>;
 
+export type StaffRole = 'manager' | 'cashier' | 'server' | 'kitchen';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  pin: string;
+  active: boolean;
+}
+
 export interface RestaurantProfile {
   name: string;
   address: string;
@@ -218,6 +231,7 @@ export interface WorkspaceData {
   stockMovements: StockMovement[];
   onlineInbox?: OnlineInboxOrder[];
   promotions?: Promotion[];
+  staff?: StaffMember[];
 }
 
 export interface Promotion {

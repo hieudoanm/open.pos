@@ -906,3 +906,103 @@ describe('promotion management', () => {
     expect(order.appliedPromotions?.[0].amount).toBeGreaterThan(0);
   });
 });
+
+describe('staff management and attribution', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('creates staff with pin validation and toggles them', async () => {
+    const { result } = await setup();
+    let staffId = '';
+    act(() => {
+      staffId = result.current.createStaff({
+        name: 'Test Operator',
+        role: 'cashier',
+        pin: '4321',
+      });
+    });
+    expect(
+      result.current.data.staff?.find((member) => member.id === staffId)
+    ).toMatchObject({ name: 'Test Operator', role: 'cashier', active: true });
+    expect(() =>
+      result.current.createStaff({ name: 'X', role: 'server', pin: '123' })
+    ).toThrow('4 digits');
+    expect(() =>
+      result.current.createStaff({ name: 'X', role: 'server', pin: 'abcd' })
+    ).toThrow('4 digits');
+    expect(() =>
+      result.current.createStaff({ name: '', role: 'server', pin: '1234' })
+    ).toThrow('name');
+    act(() => {
+      result.current.toggleStaff(staffId);
+    });
+    expect(
+      result.current.data.staff?.find((member) => member.id === staffId)
+        ?.active
+    ).toBe(false);
+  });
+
+  it('attributes orders to the creating operator', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'takeaway',
+        staffId: 'staff-minh',
+      });
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)
+        ?.staffId
+    ).toBe('staff-minh');
+  });
+});
+
+describe('void reasons', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('records cancel reasons on lines', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0].id;
+    act(() => {
+      result.current.cancelLine(orderId, lineId, 'customer changed mind');
+    });
+    const line = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0];
+    expect(line.status).toBe('cancelled');
+    expect(line.cancelReason).toBe('customer changed mind');
+  });
+
+  it('records cancel reasons on orders and propagates to lines', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-flan', 1, []);
+    });
+    act(() => {
+      result.current.cancelOrder(orderId, 'entered by mistake');
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.status).toBe('cancelled');
+    expect(order.cancelReason).toBe('entered by mistake');
+    expect(order.lines[0].cancelReason).toBe('entered by mistake');
+  });
+});

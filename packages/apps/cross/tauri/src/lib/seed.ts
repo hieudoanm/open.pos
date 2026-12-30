@@ -477,6 +477,11 @@ export function createSeedWorkspace(): WorkspaceData {
         status: 'open',
       },
     ],
+    staff: [
+      { id: 'staff-ha', name: 'Ha Nguyen', role: 'manager', pin: '1234', active: true },
+      { id: 'staff-minh', name: 'Minh Le', role: 'cashier', pin: '2468', active: true },
+      { id: 'staff-an', name: 'An Vo', role: 'server', pin: '1111', active: true },
+    ],
     promotions: [
       {
         id: 'promo-happy-hour',

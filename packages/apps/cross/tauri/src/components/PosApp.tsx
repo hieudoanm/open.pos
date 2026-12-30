@@ -14,6 +14,8 @@ import {
   PiDownloadSimple,
   PiGauge,
   PiGlobe,
+  PiUserCircle,
+  PiLockKey,
   PiMinus,
   PiMoon,
   PiPackage,
@@ -55,6 +57,7 @@ import {
 import { usePos } from '@/lib/usePos';
 import type {
   KitchenStation,
+  StaffRole,
   LineStatus,
   MenuItem,
   ModifierGroup,
@@ -383,6 +386,25 @@ export default function PosApp() {
   const [reservationTableId, setReservationTableId] = useState('');
   const [reservationNote, setReservationNote] = useState('');
   const [onlinePayload, setOnlinePayload] = useState('');
+  const [operatorId, setOperatorId] = useState<string>(() =>
+    typeof window !== 'undefined'
+      ? (window.localStorage.getItem('open-pos.operator') ?? '')
+      : ''
+  );
+  const [operatorModalOpen, setOperatorModalOpen] = useState(false);
+  const [operatorPickId, setOperatorPickId] = useState('');
+  const [operatorPin, setOperatorPin] = useState('');
+  const [voidTarget, setVoidTarget] = useState<{
+    kind: 'order' | 'line';
+    orderId: string;
+    lineId?: string;
+    label: string;
+  } | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [menuSearch, setMenuSearch] = useState('');
+  const [staffName, setStaffName] = useState('');
+  const [staffRole, setStaffRole] = useState<StaffRole>('server');
+  const [staffPin, setStaffPin] = useState('');
   const [cashier, setCashier] = useState('');
   const [openingCash, setOpeningCash] = useState('500000');
   const [closingCash, setClosingCash] = useState('');
@@ -668,10 +690,17 @@ export default function PosApp() {
         )
       : null;
     const livePromotions = totals?.appliedPromotions ?? [];
-    const visibleItems = data.menuItems.filter(
-      (item) =>
-        item.categoryId === registerCategoryId && isItemAvailableAt(item, now)
-    );
+    const query = menuSearch.trim().toLowerCase();
+    const visibleItems = data.menuItems.filter((item) => {
+      if (!isItemAvailableAt(item, now)) return false;
+      if (query) {
+        return (
+          item.name.toLowerCase().includes(query) ||
+          item.sku.toLowerCase().includes(query)
+        );
+      }
+      return item.categoryId === registerCategoryId;
+    });
 
     const createOrder = (event: FormEvent) => {
       event.preventDefault();
@@ -680,6 +709,7 @@ export default function PosApp() {
           channel: registerChannel,
           tableId: registerChannel === 'dineIn' ? registerTableId : undefined,
           customerId: registerCustomerId,
+          staffId: operatorId || undefined,
         });
         setSelectedOrderId(id);
       }, 'Order created.');
@@ -749,20 +779,31 @@ export default function PosApp() {
             </form>
           </Card>
           <Card>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {data.categories.map((category) => (
                 <button
                   key={category.id}
                   className={cx(
                     'btn btn-sm',
-                    registerCategoryId === category.id
+                    registerCategoryId === category.id && !menuSearch
                       ? 'btn-neutral'
                       : 'btn-ghost'
                   )}
-                  onClick={() => setRegisterCategoryId(category.id)}>
+                  onClick={() => {
+                    setRegisterCategoryId(category.id);
+                    setMenuSearch('');
+                  }}>
                   {category.name}
                 </button>
               ))}
+              <input
+                className="input input-bordered input-sm ml-auto w-44"
+                type="search"
+                placeholder="Search name or SKU"
+                aria-label="Search menu items"
+                value={menuSearch}
+                onChange={(event) => setMenuSearch(event.target.value)}
+              />
             </div>
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {visibleItems.length === 0 ? (
@@ -800,7 +841,17 @@ export default function PosApp() {
               <h2 className="text-lg font-black">Current check</h2>
               <p className="text-base-content/50 text-sm">
                 {selectedOrder
-                  ? `${selectedOrder.number} · ${CHANNEL_LABELS[selectedOrder.channel]}`
+                  ? `${selectedOrder.number} · ${CHANNEL_LABELS[selectedOrder.channel]}${
+                      data.staff?.find(
+                        (member) => member.id === selectedOrder.staffId
+                      )
+                        ? ` · ${
+                            data.staff.find(
+                              (member) => member.id === selectedOrder.staffId
+                            )!.name
+                          }`
+                        : ''
+                    }`
                   : 'No active order selected'}
               </p>
             </div>
@@ -869,6 +920,11 @@ export default function PosApp() {
                         Discounted −{formatVnd(line.discountAmount)}
                       </p>
                     ) : null}
+                    {line.status === 'cancelled' && line.cancelReason ? (
+                      <p className="text-base-content/45 mt-2 text-xs italic">
+                        Voided: {line.cancelReason}
+                      </p>
+                    ) : null}
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <div className="join">
                         <button
@@ -911,9 +967,16 @@ export default function PosApp() {
                         disabled={
                           line.status !== 'queued' && line.status !== 'sent'
                         }
-                        onClick={() =>
-                          run(() => pos.cancelLine(selectedOrder.id, line.id))
-                        }>
+                        aria-label={`Void ${line.name}`}
+                        onClick={() => {
+                          setVoidTarget({
+                            kind: 'line',
+                            orderId: selectedOrder.id,
+                            lineId: line.id,
+                            label: line.name,
+                          });
+                          setVoidReason('');
+                        }}>
                         <PiTrash />
                       </button>
                     </div>
@@ -1168,12 +1231,14 @@ export default function PosApp() {
                 </button>
                 <button
                   className="btn btn-ghost btn-sm text-error"
-                  onClick={() =>
-                    run(
-                      () => pos.cancelOrder(selectedOrder.id),
-                      'Order cancelled.'
-                    )
-                  }>
+                  onClick={() => {
+                    setVoidTarget({
+                      kind: 'order',
+                      orderId: selectedOrder.id,
+                      label: selectedOrder.number,
+                    });
+                    setVoidReason('');
+                  }}>
                   Cancel order
                 </button>
                 <button
@@ -2030,6 +2095,11 @@ export default function PosApp() {
                           {order.source ? (
                             <div className="text-base-content/45 max-w-40 truncate text-xs">
                               {order.source}
+                            </div>
+                          ) : null}
+                          {order.cancelReason ? (
+                            <div className="text-error/70 max-w-40 truncate text-xs italic">
+                              {order.cancelReason}
                             </div>
                           ) : null}
                         </td>
@@ -3302,6 +3372,86 @@ export default function PosApp() {
           </div>
         </Card>
         <Card>
+          <h2 className="text-lg font-black">Team & PIN access</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Staff sign in with a 4-digit PIN at the terminal. New orders are
+            attributed to the signed-in operator.
+          </p>
+          <form
+            className="mt-4 grid grid-cols-[1fr_110px_90px_auto] items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              run(() => {
+                pos.createStaff({
+                  name: staffName,
+                  role: staffRole,
+                  pin: staffPin,
+                });
+                setStaffName('');
+                setStaffPin('');
+              }, 'Team member added.');
+            }}>
+            <input
+              className="input input-bordered input-sm"
+              placeholder="Name"
+              value={staffName}
+              onChange={(event) => setStaffName(event.target.value)}
+            />
+            <select
+              className="select select-bordered select-sm"
+              value={staffRole}
+              aria-label="Staff role"
+              onChange={(event) => setStaffRole(event.target.value as StaffRole)}>
+              {(['manager', 'cashier', 'server', 'kitchen'] as StaffRole[]).map(
+                (role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                )
+              )}
+            </select>
+            <input
+              className="input input-bordered input-sm font-mono"
+              placeholder="PIN"
+              inputMode="numeric"
+              maxLength={4}
+              value={staffPin}
+              aria-label="Staff PIN"
+              onChange={(event) => setStaffPin(event.target.value)}
+            />
+            <button className="btn btn-primary btn-sm" type="submit">
+              <PiPlus /> Add
+            </button>
+          </form>
+          <div className="mt-4 space-y-2">
+            {(data.staff ?? []).map((member) => (
+              <div
+                key={member.id}
+                className="flex items-center justify-between text-sm">
+                <span>
+                  <span className="font-bold">{member.name}</span>
+                  <span className="text-base-content/45 ml-2 text-xs">
+                    {member.role}
+                  </span>
+                </span>
+                <button
+                  className={cx(
+                    'btn btn-xs',
+                    member.active ? 'btn-success' : 'btn-ghost'
+                  )}
+                  onClick={() =>
+                    run(
+                      () => pos.toggleStaff(member.id),
+                      member.active ? 'Staff deactivated.' : 'Staff activated.'
+                    )
+                  }>
+                  {member.active ? 'active' : 'inactive'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card>
           <h2 className="text-lg font-black">Workspace data</h2>
           <p className="text-base-content/55 mt-1 text-sm">
             Export a portable JSON workspace, import a backup, or reset the
@@ -3572,6 +3722,17 @@ export default function PosApp() {
                 no open shift
               </span>
             )}
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                setOperatorPickId(operatorId);
+                setOperatorPin('');
+                setOperatorModalOpen(true);
+              }}>
+              <PiUserCircle />
+              {data.staff?.find((member) => member.id === operatorId)?.name ??
+                'Sign in'}
+            </button>
             <button
               className="btn btn-ghost btn-sm btn-square"
               aria-label="Toggle theme"
@@ -3867,6 +4028,154 @@ export default function PosApp() {
                 onClick={addCustomizedLine}>
                 Add to check
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {operatorModalOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <button
+            className="absolute inset-0 bg-black/35"
+            aria-label="Close operator switch"
+            onClick={() => setOperatorModalOpen(false)}
+          />
+          <div className="card bg-base-100 border-base-300 relative w-full max-w-sm border shadow-2xl">
+            <div className="card-body">
+              <h2 className="text-lg font-black">Switch operator</h2>
+              <p className="text-base-content/50 text-xs">
+                New orders are attributed to the signed-in operator.
+              </p>
+              <div className="mt-3 space-y-2">
+                {(data.staff ?? [])
+                  .filter((member) => member.active)
+                  .map((member) => (
+                    <button
+                      key={member.id}
+                      className={cx(
+                        'btn btn-sm w-full justify-between font-normal',
+                        operatorPickId === member.id
+                          ? 'btn-neutral'
+                          : 'btn-outline'
+                      )}
+                      onClick={() => setOperatorPickId(member.id)}>
+                      <span>{member.name}</span>
+                      <span className="badge badge-ghost badge-sm">
+                        {member.role}
+                      </span>
+                    </button>
+                  ))}
+                {(data.staff ?? []).filter((member) => member.active)
+                  .length === 0 ? (
+                  <p className="text-base-content/45 text-sm">
+                    No active staff — add team members in Settings.
+                  </p>
+                ) : null}
+              </div>
+              <label className="form-control mt-3">
+                <span className="label-text mb-1 text-xs font-bold">
+                  <PiLockKey className="mr-1 inline" /> PIN
+                </span>
+                <input
+                  className="input input-bordered input-sm font-mono"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="4 digits"
+                  value={operatorPin}
+                  onChange={(event) => setOperatorPin(event.target.value)}
+                />
+              </label>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {operatorId ? (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setOperatorId('');
+                      window.localStorage.removeItem('open-pos.operator');
+                      setOperatorModalOpen(false);
+                      setNotice({ kind: 'success', text: 'Signed out.' });
+                    }}>
+                    Sign out
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={!operatorPickId || operatorPin.length !== 4}
+                  onClick={() => {
+                    const member = data.staff?.find(
+                      (candidate) => candidate.id === operatorPickId
+                    );
+                    if (!member) return;
+                    if (member.pin !== operatorPin) {
+                      setNotice({ kind: 'error', text: 'Wrong PIN.' });
+                      return;
+                    }
+                    setOperatorId(member.id);
+                    window.localStorage.setItem('open-pos.operator', member.id);
+                    setOperatorModalOpen(false);
+                    setNotice({
+                      kind: 'success',
+                      text: `Signed in as ${member.name}.`,
+                    });
+                  }}>
+                  Sign in
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {voidTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <button
+            className="absolute inset-0 bg-black/35"
+            aria-label="Close void dialog"
+            onClick={() => setVoidTarget(null)}
+          />
+          <div className="card bg-base-100 border-base-300 relative w-full max-w-sm border shadow-2xl">
+            <div className="card-body">
+              <h2 className="text-lg font-black">
+                Void {voidTarget.kind === 'order' ? 'order' : 'item'}
+              </h2>
+              <p className="text-base-content/50 text-sm">
+                {voidTarget.kind === 'order'
+                  ? `Cancel ${voidTarget.label}? The reason is recorded in the audit trail.`
+                  : `Void ${voidTarget.label}? The reason is recorded in the audit trail.`}
+              </p>
+              <input
+                className="input input-bordered input-sm mt-3 w-full"
+                placeholder="Reason e.g. customer changed mind, wrong item"
+                aria-label="Void reason"
+                value={voidReason}
+                onChange={(event) => setVoidReason(event.target.value)}
+              />
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setVoidTarget(null)}>
+                  Keep
+                </button>
+                <button
+                  className="btn btn-error btn-sm"
+                  onClick={() =>
+                    run(() => {
+                      if (voidTarget.kind === 'order') {
+                        pos.cancelOrder(voidTarget.orderId, voidReason);
+                      } else {
+                        pos.cancelLine(
+                          voidTarget.orderId,
+                          voidTarget.lineId!,
+                          voidReason
+                        );
+                      }
+                      setVoidTarget(null);
+                    }, 'Voided with reason recorded.')
+                  }>
+                  Confirm void
+                </button>
+              </div>
             </div>
           </div>
         </div>

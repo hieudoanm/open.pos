@@ -30,6 +30,12 @@
   and SKU matching
 - Order history: completed/cancelled order lookup with receipt reprint
 - Accounting: `open-pos.accounting-export.v1` handoff for open.accounting
+- Team: staff directory with roles, PIN-based operator sign-in at the
+  terminal and per-order operator attribution
+- Accountability: void/cancel reasons recorded on orders and lines, shown
+  in the check and order history audit trail
+- Register: category browsing, availability filtering and instant name/SKU
+  search
 - Settings: restaurant profile, per-channel service charge configuration,
   JSON export/import and demo reset
 

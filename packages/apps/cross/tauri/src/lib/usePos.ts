@@ -26,6 +26,8 @@ import type {
   Customer,
   Promotion,
   ServiceChargeByChannel,
+  StaffMember,
+  StaffRole,
   OnlineInboxOrder,
   DiningTable,
   KitchenStation,
@@ -50,6 +52,7 @@ export interface CreateOrderInput {
   tableId?: string;
   customerId?: string;
   source?: string;
+  staffId?: string;
 }
 
 export interface CloseOrderInput {
@@ -80,7 +83,7 @@ export interface PosState {
   removeLine: (orderId: string, lineId: string) => void;
   sendOrder: (orderId: string) => void;
   advanceLine: (orderId: string, lineId: string) => void;
-  cancelLine: (orderId: string, lineId: string) => void;
+  cancelLine: (orderId: string, lineId: string, reason?: string) => void;
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   removePayment: (orderId: string, paymentId: string) => void;
@@ -89,6 +92,8 @@ export interface PosState {
     defaultRate: number;
     byChannel: ServiceChargeByChannel;
   }) => void;
+  createStaff: (input: { name: string; role: StaffRole; pin: string }) => string;
+  toggleStaff: (staffId: string) => void;
   createPromotion: (input: {
     name: string;
     kind: 'percent' | 'amount';
@@ -98,7 +103,7 @@ export interface PosState {
     availableTo?: string;
   }) => string;
   togglePromotion: (promotionId: string) => void;
-  cancelOrder: (orderId: string) => void;
+  cancelOrder: (orderId: string, reason?: string) => void;
   mergeOrders: (sourceOrderId: string, targetOrderId: string) => void;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
@@ -340,6 +345,7 @@ export function usePos(): PosState {
         payments: [],
         openedAt: new Date().toISOString(),
         source: input.source,
+        staffId: input.staffId,
       };
       setData((current) => {
         const next = {
@@ -524,7 +530,7 @@ export function usePos(): PosState {
   );
 
   const cancelLine = useCallback(
-    (orderId: string, lineId: string) => {
+    (orderId: string, lineId: string, reason?: string) => {
       const order = requireActiveOrder(data, orderId);
       const line = order.lines.find((candidate) => candidate.id === lineId);
       if (!line) throw new Error('Order line not found.');
@@ -540,7 +546,11 @@ export function usePos(): PosState {
               ...candidate,
               lines: candidate.lines.map((item) =>
                 item.id === lineId
-                  ? { ...item, status: 'cancelled' as const }
+                  ? {
+                      ...item,
+                      status: 'cancelled' as const,
+                      cancelReason: reason?.trim() || undefined,
+                    }
                   : item
               ),
             };
@@ -655,6 +665,39 @@ export function usePos(): PosState {
     },
     []
   );
+
+  const createStaff = useCallback(
+    (input: { name: string; role: StaffRole; pin: string }) => {
+      if (!input.name.trim()) throw new Error('Staff name is required.');
+      if (!/^\d{4}$/.test(input.pin)) {
+        throw new Error('PIN must be exactly 4 digits.');
+      }
+      const member: StaffMember = {
+        id: makeId('staff'),
+        name: input.name.trim(),
+        role: input.role,
+        pin: input.pin,
+        active: true,
+      };
+      setData((current) => ({
+        ...current,
+        staff: [...(current.staff ?? []), member],
+      }));
+      return member.id;
+    },
+    []
+  );
+
+  const toggleStaff = useCallback((staffId: string) => {
+    setData((current) => ({
+      ...current,
+      staff: (current.staff ?? []).map((candidate) =>
+        candidate.id === staffId
+          ? { ...candidate, active: !candidate.active }
+          : candidate
+      ),
+    }));
+  }, []);
 
   const createPromotion = useCallback(
     (input: {
@@ -805,7 +848,7 @@ export function usePos(): PosState {
   );
 
   const cancelOrder = useCallback(
-    (orderId: string) => {
+    (orderId: string, reason?: string) => {
       const order = requireActiveOrder(data, orderId);
       const started = order.lines.some((line) =>
         ['preparing', 'ready', 'served'].includes(line.status)
@@ -823,11 +866,16 @@ export function usePos(): PosState {
               ? {
                   ...candidate,
                   status: 'cancelled' as const,
+                  cancelReason: reason?.trim() || undefined,
                   closedAt: new Date().toISOString(),
                   lines: candidate.lines.map((line) =>
                     line.status === 'cancelled'
                       ? line
-                      : { ...line, status: 'cancelled' as const }
+                      : {
+                          ...line,
+                          status: 'cancelled' as const,
+                          cancelReason: line.cancelReason ?? (reason?.trim() || undefined),
+                        }
                   ),
                 }
               : candidate
@@ -1535,6 +1583,8 @@ export function usePos(): PosState {
     removePayment,
     setLineDiscount,
     updateServiceChargeConfig,
+    createStaff,
+    toggleStaff,
     createPromotion,
     togglePromotion,
     cancelOrder,
