@@ -33,6 +33,7 @@ import { createSeedWorkspace } from './seed';
 import type {
   CashEvent,
   PriceChange,
+  ProductionRecipe,
   Category,
   Customer,
   Promotion,
@@ -112,6 +113,11 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  upsertProductionRecipe: (
+    input: Omit<ProductionRecipe, 'id'> & { id?: string }
+  ) => void;
+  removeProductionRecipe: (recipeId: string) => void;
+  produceBatch: (recipeId: string, batches: number) => void;
   issueGiftCard: (amount: number, note?: string) => string;
   redeemGiftCard: (orderId: string, cardId: string, amount: number) => void;
   setDeliveryZone: (orderId: string, zoneId: string | null) => void;
@@ -319,7 +325,7 @@ export interface PosState {
   ) => number;
   importOnlineOrder: (json: string) => string;
   acceptOnlineOrder: (inboxId: string) => string;
-  rejectOnlineOrder: (inboxId: string) => void;
+  rejectOnlineOrder: (inboxId: string, reason?: string) => void;
   createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
@@ -833,6 +839,136 @@ export function usePos(): PosState {
       }));
     },
     [data]
+  );
+
+  const upsertProductionRecipe = useCallback(
+    (input: Omit<ProductionRecipe, 'id'> & { id?: string }) => {
+      if (!input.name.trim()) throw new Error('Recipe name is required.');
+      if (!Number.isFinite(input.outputQuantity) || input.outputQuantity <= 0) {
+        throw new Error('Output quantity must be positive.');
+      }
+      if (input.inputs.length === 0) {
+        throw new Error('A production recipe needs at least one input.');
+      }
+      for (const inputLine of input.inputs) {
+        if (!Number.isFinite(inputLine.quantity) || inputLine.quantity <= 0) {
+          throw new Error('Input quantities must be positive.');
+        }
+        if (!data.ingredients.some((item) => item.id === inputLine.ingredientId)) {
+          throw new Error('Production input references an unknown ingredient.');
+        }
+        if (inputLine.ingredientId === input.outputIngredientId) {
+          throw new Error('A recipe cannot consume its own output.');
+        }
+      }
+      if (!data.ingredients.some((item) => item.id === input.outputIngredientId)) {
+        throw new Error('Output ingredient not found.');
+      }
+      setData((current) => {
+        const recipes = current.productionRecipes ?? [];
+        if (input.id) {
+          if (!recipes.some((candidate) => candidate.id === input.id)) {
+            throw new Error('Production recipe not found.');
+          }
+          return {
+            ...current,
+            productionRecipes: recipes.map((candidate) =>
+              candidate.id === input.id
+                ? { ...input, id: input.id, name: input.name.trim() }
+                : candidate
+            ),
+          };
+        }
+        return {
+          ...current,
+          productionRecipes: [
+            ...recipes,
+            { ...input, id: makeId('recipe'), name: input.name.trim() },
+          ],
+        };
+      });
+    },
+    [data.ingredients]
+  );
+
+  const removeProductionRecipe = useCallback((recipeId: string) => {
+    setData((current) => ({
+      ...current,
+      productionRecipes: (current.productionRecipes ?? []).filter(
+        (candidate) => candidate.id !== recipeId
+      ),
+    }));
+  }, []);
+
+  const produceBatch = useCallback(
+    (recipeId: string, batches: number) => {
+      const recipe = (data.productionRecipes ?? []).find(
+        (candidate) => candidate.id === recipeId
+      );
+      if (!recipe) throw new Error('Production recipe not found.');
+      if (!Number.isInteger(batches) || batches <= 0 || batches > 100) {
+        throw new Error('Batches must be a whole number between 1 and 100.');
+      }
+      for (const inputLine of recipe.inputs) {
+        const ingredient = data.ingredients.find(
+          (item) => item.id === inputLine.ingredientId
+        )!;
+        const needed = inputLine.quantity * batches;
+        if (needed > ingredient.onHand) {
+          throw new Error(
+            `Not enough ${ingredient.name}: need ${needed} ${ingredient.unit}, have ${ingredient.onHand}.`
+          );
+        }
+      }
+      const reference = `PRD-${Date.now().toString(36).toUpperCase()}`;
+      const now = new Date().toISOString();
+      setData((current) => {
+        const movements: StockMovement[] = [];
+        for (const inputLine of recipe.inputs) {
+          movements.push({
+            id: makeId('move'),
+            ingredientId: inputLine.ingredientId,
+            type: 'usage',
+            quantity: inputLine.quantity * batches,
+            reference,
+            note: `Batch production: ${recipe.name} × ${batches}`,
+            createdAt: now,
+          });
+        }
+        movements.push({
+          id: makeId('move'),
+          ingredientId: recipe.outputIngredientId,
+          type: 'adjustment',
+          quantity: recipe.outputQuantity * batches,
+          reference,
+          note: `Batch production yield: ${recipe.name} × ${batches}`,
+          createdAt: now,
+        });
+        return {
+          ...current,
+          ingredients: current.ingredients.map((item) => {
+            const inputLine = recipe.inputs.find(
+              (entry) => entry.ingredientId === item.id
+            );
+            if (inputLine) {
+              return {
+                ...item,
+                onHand: item.onHand - inputLine.quantity * batches,
+              };
+            }
+            if (item.id === recipe.outputIngredientId) {
+              return {
+                ...item,
+                onHand: item.onHand + recipe.outputQuantity * batches,
+              };
+            }
+            return item;
+          }),
+          stockMovements: [...movements, ...current.stockMovements],
+        };
+      });
+    },
+    [data.productionRecipes, data.ingredients]
   );
 
   const issueGiftCard = useCallback(
@@ -3202,12 +3338,16 @@ export function usePos(): PosState {
     [data]
   );
 
-  const rejectOnlineOrder = useCallback((inboxId: string) => {
+  const rejectOnlineOrder = useCallback((inboxId: string, reason?: string) => {
     setData((current) => ({
       ...current,
       onlineInbox: (current.onlineInbox ?? []).map((candidate) =>
         candidate.id === inboxId
-          ? { ...candidate, status: 'rejected' as const }
+          ? {
+              ...candidate,
+              status: 'rejected' as const,
+              rejectionReason: reason?.trim() || undefined,
+            }
           : candidate
       ),
     }));
@@ -3397,6 +3537,9 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    upsertProductionRecipe,
+    removeProductionRecipe,
+    produceBatch,
     issueGiftCard,
     redeemGiftCard,
     setDeliveryZone,

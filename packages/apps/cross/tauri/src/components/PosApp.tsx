@@ -61,6 +61,7 @@ import {
   refundReasonLabel,
   refundsByReason,
   seatingMinutes,
+  voidsByReason,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -438,6 +439,10 @@ export default function PosApp() {
   >({});
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
   const [refundNote, setRefundNote] = useState('');
+  const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
+  const [productionInputs, setProductionInputs] = useState<
+    { ingredientId: string; quantity: string }[]
+  >([{ ingredientId: '', quantity: '' }]);
   const [refundReason, setRefundReason] = useState('customerComplaint');
   const [cashType, setCashType] = useState<'payIn' | 'payOut' | 'noSale'>('payOut');
   const [cashAmount, setCashAmount] = useState('');
@@ -3340,16 +3345,38 @@ const activeTicketCount = data.orders.reduce(
                         }>
                         <PiCheck /> Accept
                       </button>
-                      <button
-                        className="btn btn-outline btn-sm"
-                        onClick={() =>
-                          run(
-                            () => pos.rejectOnlineOrder(entry.id),
-                            'Online order rejected.'
-                          )
-                        }>
-                        Reject
-                      </button>
+                      <div className="flex gap-1">
+                        <select
+                          className="select select-bordered select-xs"
+                          aria-label={`Rejection reason for ${entry.customerName || 'order'}`}
+                          value={rejectionReasons[entry.id] ?? 'outOfStock'}
+                          onChange={(event) =>
+                            setRejectionReasons((current) => ({
+                              ...current,
+                              [entry.id]: event.target.value,
+                            }))
+                          }>
+                          <option value="outOfStock">Out of stock</option>
+                          <option value="closingSoon">Closing soon</option>
+                          <option value="suspicious">Suspicious order</option>
+                          <option value="capacity">Kitchen at capacity</option>
+                          <option value="other">Other</option>
+                        </select>
+                        <button
+                          className="btn btn-outline btn-sm"
+                          onClick={() =>
+                            run(
+                              () =>
+                                pos.rejectOnlineOrder(
+                                  entry.id,
+                                  rejectionReasons[entry.id] ?? 'outOfStock'
+                                ),
+                              'Online order rejected.'
+                            )
+                          }>
+                          Reject
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -4499,6 +4526,185 @@ const activeTicketCount = data.orders.reduce(
               <button className="btn btn-outline btn-sm w-full" type="submit">
                 Apply count
               </button>
+            </form>
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Batch production</h2>
+            <p className="text-base-content/55 mt-1 text-xs">
+              Convert raw ingredients into prepped stock — broth, sauces,
+              marinades — one movement set per batch.
+            </p>
+            <div className="mt-3 space-y-2">
+              {(data.productionRecipes ?? []).map((recipe) => {
+                const output = data.ingredients.find(
+                  (item) => item.id === recipe.outputIngredientId
+                );
+                return (
+                  <div
+                    key={recipe.id}
+                    className="border-base-300 rounded-lg border px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold">{recipe.name}</p>
+                        <p className="text-base-content/50 text-xs">
+                          yields {recipe.outputQuantity} {output?.unit ?? ''}{' '}
+                          {output?.name ?? ''} ·{' '}
+                          {recipe.inputs
+                            .map((input) => {
+                              const ingredient = data.ingredients.find(
+                                (item) => item.id === input.ingredientId
+                              );
+                              return `${input.quantity} ${ingredient?.unit ?? ''} ${ingredient?.name ?? '?'}`;
+                            })
+                            .join(' + ')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          className="btn btn-neutral btn-xs"
+                          onClick={() =>
+                            run(
+                              () => pos.produceBatch(recipe.id, 1),
+                              `Produced one batch of ${recipe.name}.`
+                            )
+                          }>
+                          Produce ×1
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-xs"
+                          aria-label={`Remove recipe ${recipe.name}`}
+                          onClick={() =>
+                            run(
+                              () => pos.removeProductionRecipe(recipe.id),
+                              'Production recipe removed.'
+                            )
+                          }>
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {(data.productionRecipes ?? []).length === 0 ? (
+                <p className="text-base-content/40 text-sm">
+                  No production recipes yet.
+                </p>
+              ) : null}
+            </div>
+            <form
+              className="border-base-300 mt-3 space-y-2 border-t border-dashed pt-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const inputs = productionInputs
+                  .filter(
+                    (row) => row.ingredientId && Number(row.quantity) > 0
+                  )
+                  .map((row) => ({
+                    ingredientId: row.ingredientId,
+                    quantity: Number(row.quantity),
+                  }));
+                run(() => {
+                  pos.upsertProductionRecipe({
+                    name: String(form.get('recipeName') ?? ''),
+                    outputIngredientId: String(form.get('outputIngredient') ?? ''),
+                    outputQuantity: Number(form.get('outputQuantity') ?? 0),
+                    inputs,
+                  });
+                  setProductionInputs([{ ingredientId: '', quantity: '' }]);
+                }, 'Production recipe saved.');
+                event.currentTarget.reset();
+              }}>
+              <input
+                className="input input-bordered input-xs w-full"
+                name="recipeName"
+                placeholder="Recipe name — phở broth, house dressing..."
+                aria-label="Recipe name"
+                required
+              />
+              <div className="flex gap-1">
+                <select
+                  className="select select-bordered select-xs flex-1"
+                  name="outputIngredient"
+                  aria-label="Output ingredient"
+                  required>
+                  <option value="">Output ingredient…</option>
+                  {data.ingredients.map((ingredient) => (
+                    <option key={ingredient.id} value={ingredient.id}>
+                      {ingredient.name} ({ingredient.unit})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input input-bordered input-xs w-20 text-right font-mono"
+                  name="outputQuantity"
+                  type="number"
+                  min="1"
+                  step="any"
+                  placeholder="Yield"
+                  aria-label="Output quantity"
+                  required
+                />
+              </div>
+              {productionInputs.map((row, index) => (
+                <div key={index} className="flex gap-1">
+                  <select
+                    className="select select-bordered select-xs flex-1"
+                    aria-label={`Input ingredient ${index + 1}`}
+                    value={row.ingredientId}
+                    onChange={(event) =>
+                      setProductionInputs((current) =>
+                        current.map((entry, i) =>
+                          i === index
+                            ? { ...entry, ingredientId: event.target.value }
+                            : entry
+                        )
+                      )
+                    }>
+                    <option value="">Input ingredient…</option>
+                    {data.ingredients.map((ingredient) => (
+                      <option key={ingredient.id} value={ingredient.id}>
+                        {ingredient.name} ({ingredient.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input input-bordered input-xs w-20 text-right font-mono"
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="Qty"
+                    aria-label={`Input quantity ${index + 1}`}
+                    value={row.quantity}
+                    onChange={(event) =>
+                      setProductionInputs((current) =>
+                        current.map((entry, i) =>
+                          i === index
+                            ? { ...entry, quantity: event.target.value }
+                            : entry
+                        )
+                      )
+                    }
+                  />
+                </div>
+              ))}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() =>
+                    setProductionInputs((current) => [
+                      ...current,
+                      { ingredientId: '', quantity: '' },
+                    ])
+                  }>
+                  + input
+                </button>
+                <button className="btn btn-outline btn-xs flex-1" type="submit">
+                  Save recipe
+                </button>
+              </div>
             </form>
           </Card>
           <Card>
@@ -6906,6 +7112,38 @@ const activeTicketCount = data.orders.reduce(
                           }>
                           {formatVnd(entry.newPrice)}
                         </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Voids by reason</h2>
+            {(() => {
+              const rows = voidsByReason(data.orders);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No voided lines recorded.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <div
+                      key={row.reason}
+                      className="flex items-center justify-between gap-2 text-sm">
+                      <span>
+                        {row.reason}{' '}
+                        <span className="text-base-content/40">
+                          × {row.quantity}
+                        </span>
+                      </span>
+                      <span className="text-error font-mono font-bold">
+                        {formatVnd(row.value)}
                       </span>
                     </div>
                   ))}

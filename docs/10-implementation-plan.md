@@ -146,3 +146,6 @@
 109. ~~discount approval threshold~~ (done: configurable đ threshold — discounts above it require a manager PIN at close)
 110. ~~price change audit log~~ (done: menu price edits recorded with old/new prices and timestamps, surfaced in reports)
 111. ~~shift handover notes~~ (done: closing-shift notes validated and persisted, surfaced in the shift report list)
+112. ~~online rejection reasons~~ (done: categorized reasons on inbox rejection, persisted on the entry for audit)
+113. ~~prep batch production~~ (done: production recipes converting raw ingredients into prepped stock with validated inputs and referenced movement sets)
+114. ~~voids by reason~~ (done: cancelled-line exposure grouped by void reason in the loss-control reports)

@@ -2805,3 +2805,27 @@ export function seatingSeverity(
   if (minutes > 60) return 'warning';
   return 'normal';
 }
+
+/** Void exposure grouped by cancel reason — the loss-control breakdown for line voids. */
+export function voidsByReason(
+  orders: Order[]
+): { reason: string; count: number; quantity: number; value: number }[] {
+  const buckets = new Map<
+    string,
+    { count: number; quantity: number; value: number }
+  >();
+  for (const order of orders) {
+    for (const line of order.lines) {
+      if (line.status !== 'cancelled') continue;
+      const key = line.cancelReason?.trim() || 'uncategorized';
+      const bucket = buckets.get(key) ?? { count: 0, quantity: 0, value: 0 };
+      bucket.count += 1;
+      bucket.quantity += line.quantity;
+      bucket.value += calculateLineAmount(line);
+      buckets.set(key, bucket);
+    }
+  }
+  return [...buckets.entries()]
+    .map(([reason, bucket]) => ({ reason, ...bucket }))
+    .sort((a, b) => b.value - a.value);
+}

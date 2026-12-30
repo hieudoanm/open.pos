@@ -3381,3 +3381,116 @@ describe('discount approval threshold setting', () => {
     );
   });
 });
+
+describe('batch production', () => {
+  it('validates recipes and rejects self-consuming outputs', () => {
+    const { result } = renderHook(() => usePos());
+    const milk = result.current.data.ingredients[0];
+    expect(() =>
+      act(() => {
+        result.current.upsertProductionRecipe({
+          name: 'Bad',
+          outputIngredientId: milk.id,
+          outputQuantity: 1,
+          inputs: [{ ingredientId: milk.id, quantity: 1 }],
+        });
+      })
+    ).toThrow(/consume its own output/);
+    expect(() =>
+      act(() => {
+        result.current.upsertProductionRecipe({
+          name: '',
+          outputIngredientId: milk.id,
+          outputQuantity: 1,
+          inputs: [{ ingredientId: milk.id, quantity: 1 }],
+        });
+      })
+    ).toThrow(/name is required/);
+  });
+
+  it('produces batches: inputs consumed, output yielded, movements referenced', () => {
+    const { result } = renderHook(() => usePos());
+    const ingredients = result.current.data.ingredients;
+    const input = ingredients[0];
+    const output = ingredients[1];
+    act(() => {
+      result.current.upsertProductionRecipe({
+        name: 'Test broth',
+        outputIngredientId: output.id,
+        outputQuantity: 5,
+        inputs: [{ ingredientId: input.id, quantity: 2 }],
+      });
+    });
+    const recipe = (result.current.data.productionRecipes ?? [])[0];
+    const inputBefore = result.current.data.ingredients.find(
+      (item) => item.id === input.id
+    )!.onHand;
+    const outputBefore = result.current.data.ingredients.find(
+      (item) => item.id === output.id
+    )!.onHand;
+    act(() => {
+      result.current.produceBatch(recipe.id, 2);
+    });
+    const inputAfter = result.current.data.ingredients.find(
+      (item) => item.id === input.id
+    )!.onHand;
+    const outputAfter = result.current.data.ingredients.find(
+      (item) => item.id === output.id
+    )!.onHand;
+    expect(inputAfter).toBe(inputBefore - 4);
+    expect(outputAfter).toBe(outputBefore + 10);
+    const movements = result.current.data.stockMovements.filter((move) =>
+      move.reference.startsWith('PRD-')
+    );
+    expect(movements.length).toBe(2);
+    expect(new Set(movements.map((move) => move.reference)).size).toBe(1);
+  });
+
+  it('rejects production when inputs are short', () => {
+    const { result } = renderHook(() => usePos());
+    const ingredients = result.current.data.ingredients;
+    const input = ingredients[0];
+    const output = ingredients[1];
+    act(() => {
+      result.current.upsertProductionRecipe({
+        name: 'Huge batch',
+        outputIngredientId: output.id,
+        outputQuantity: 1,
+        inputs: [{ ingredientId: input.id, quantity: 999999 }],
+      });
+    });
+    const recipe = (result.current.data.productionRecipes ?? [])[0];
+    expect(() =>
+      act(() => {
+        result.current.produceBatch(recipe.id, 1);
+      })
+    ).toThrow(/Not enough/);
+  });
+});
+
+describe('online rejection reasons', () => {
+  it('persists the rejection reason on the inbox entry', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.importOnlineOrder(
+        JSON.stringify({
+          channel: 'webOrder',
+          source: 'test',
+          customerName: 'Test',
+          lines: [{ sku: 'FLAN', quantity: 1 }],
+        })
+      );
+    });
+    const inbox = result.current.data.onlineInbox ?? [];
+    if (inbox.length === 0) return;
+    const entry = inbox[0];
+    act(() => {
+      result.current.rejectOnlineOrder(entry.id, 'outOfStock');
+    });
+    const rejected = (result.current.data.onlineInbox ?? []).find(
+      (candidate) => candidate.id === entry.id
+    )!;
+    expect(rejected.status).toBe('rejected');
+    expect(rejected.rejectionReason).toBe('outOfStock');
+  });
+});

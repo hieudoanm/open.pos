@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  voidsByReason,
   refundsByReason,
   seatingMinutes,
   seatingSeverity,
@@ -2945,5 +2946,47 @@ describe('seatingSeverity + seatingMinutes', () => {
     const openedAt = new Date(Date.now() - 45 * 60000).toISOString();
     expect(seatingMinutes({ ...active, openedAt }, new Date())).toBe(45);
     expect(seatingMinutes(undefined, new Date())).toBe(0);
+  });
+});
+
+describe('voidsByReason', () => {
+  it('aggregates cancelled lines by reason with value', () => {
+    const orders: Order[] = [
+      {
+        ...completed,
+        id: 'v1',
+        lines: [
+          {
+            ...completed.lines[0],
+            id: 'vl1',
+            status: 'cancelled' as const,
+            cancelReason: 'wrong order',
+            quantity: 2,
+            unitPrice: 30000,
+            modifiers: [],
+          },
+          {
+            ...completed.lines[0],
+            id: 'vl2',
+            status: 'cancelled' as const,
+            quantity: 1,
+            unitPrice: 10000,
+            modifiers: [],
+          },
+        ],
+      },
+    ];
+    const rows = voidsByReason(orders);
+    expect(rows).toHaveLength(2);
+    const wrong = rows.find((row) => row.reason === 'wrong order')!;
+    expect(wrong.count).toBe(1);
+    expect(wrong.quantity).toBe(2);
+    expect(wrong.value).toBe(60000);
+    expect(rows[0].reason).toBe('wrong order');
+    expect(rows.some((row) => row.reason === 'uncategorized')).toBe(true);
+  });
+
+  it('ignores non-cancelled lines', () => {
+    expect(voidsByReason([completed])).toHaveLength(0);
   });
 });

@@ -239,6 +239,7 @@ export interface OnlineInboxOrder {
   lines: OnlineInboxLine[];
   status: 'pending' | 'accepted' | 'rejected';
   receivedAt: string;
+  rejectionReason?: string;
 }
 
 export type ServiceChargeByChannel = Partial<Record<OrderChannel, number>>;
@@ -258,6 +259,14 @@ export interface TimeClockEntry {
   staffId: string;
   clockInAt: string;
   clockOutAt?: string;
+}
+
+export interface ProductionRecipe {
+  id: string;
+  name: string;
+  outputIngredientId: string;
+  outputQuantity: number;
+  inputs: { ingredientId: string; quantity: number }[];
 }
 
 export interface PriceChange {
@@ -331,6 +340,7 @@ export interface WorkspaceData {
   tabSettlements?: TabSettlement[];
   giftCards?: GiftCard[];
   priceHistory?: PriceChange[];
+  productionRecipes?: ProductionRecipe[];
   waitlist?: WaitlistEntry[];
 }
 
