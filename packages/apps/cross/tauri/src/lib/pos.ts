@@ -1839,3 +1839,164 @@ export function shiftVarianceTrend(data: WorkspaceData): {
     exactCount: rows.filter((row) => row.variance === 0).length,
   };
 }
+
+export interface OrderTimelineEvent {
+  at: string;
+  kind:
+    | 'opened'
+    | 'sentToKitchen'
+    | 'lineReady'
+    | 'payment'
+    | 'tip'
+    | 'refund'
+    | 'closed'
+    | 'cancelled'
+    | 'dispatched'
+    | 'delivered';
+  label: string;
+  detail?: string;
+  amount?: number;
+}
+
+export function orderTimeline(order: Order): OrderTimelineEvent[] {
+  const events: OrderTimelineEvent[] = [
+    {
+      at: order.openedAt,
+      kind: 'opened',
+      label: 'Check opened',
+      detail: order.source,
+    },
+  ];
+  const sentGroups = new Map<string, { count: number; names: string[] }>();
+  for (const line of order.lines) {
+    if (!line.sentAt) continue;
+    const group = sentGroups.get(line.sentAt) ?? { count: 0, names: [] };
+    group.count += line.quantity;
+    group.names.push(line.name);
+    sentGroups.set(line.sentAt, group);
+  }
+  for (const [at, group] of sentGroups) {
+    events.push({
+      at,
+      kind: 'sentToKitchen',
+      label: `${group.count} item(s) sent to kitchen`,
+      detail: group.names.slice(0, 3).join(', ') + (group.names.length > 3 ? '…' : ''),
+    });
+  }
+  for (const line of order.lines) {
+    if (line.readyAt) {
+      events.push({
+        at: line.readyAt,
+        kind: 'lineReady',
+        label: `${line.name} ready`,
+        detail: line.station,
+      });
+    }
+  }
+  for (const payment of order.payments) {
+    events.push({
+      at: payment.tenderedAt,
+      kind: 'payment',
+      label: `Payment — ${payment.method}`,
+      amount: payment.amount,
+    });
+  }
+  for (const tip of order.tips ?? []) {
+    events.push({
+      at: tip.tenderedAt,
+      kind: 'tip',
+      label: `Tip — ${tip.method}`,
+      amount: tip.amount,
+    });
+  }
+  for (const refund of order.refunds ?? []) {
+    events.push({
+      at: refund.createdAt,
+      kind: 'refund',
+      label: `Refund — ${refund.method}`,
+      detail: refund.note || undefined,
+      amount: -refund.amount,
+    });
+  }
+  if (order.dispatchedAt) {
+    events.push({
+      at: order.dispatchedAt,
+      kind: 'dispatched',
+      label: 'Out for delivery',
+      detail: order.driverName,
+    });
+  }
+  if (order.deliveredAt) {
+    events.push({
+      at: order.deliveredAt,
+      kind: 'delivered',
+      label: 'Delivered',
+    });
+  }
+  if (order.closedAt) {
+    events.push({
+      at: order.closedAt,
+      kind: order.status === 'cancelled' ? 'cancelled' : 'closed',
+      label:
+        order.status === 'cancelled'
+          ? `Cancelled${order.cancelReason ? ` — ${order.cancelReason}` : ''}`
+          : 'Check closed',
+    });
+  }
+  return events.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+export interface ItemVelocityRow {
+  menuItemId: string;
+  name: string;
+  currentUnits: number;
+  previousUnits: number;
+  changePercent: number | null;
+}
+
+export function itemVelocity(
+  orders: Order[],
+  now: Date = new Date()
+): ItemVelocityRow[] {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const currentStart = now.getTime() - 7 * dayMs;
+  const previousStart = now.getTime() - 14 * dayMs;
+  const rows = new Map<string, ItemVelocityRow>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    const stamp = new Date(order.closedAt ?? order.openedAt).getTime();
+    if (!Number.isFinite(stamp) || stamp < previousStart) continue;
+    const current = stamp >= currentStart;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      const row = rows.get(line.menuItemId) ?? {
+        menuItemId: line.menuItemId,
+        name: line.name,
+        currentUnits: 0,
+        previousUnits: 0,
+        changePercent: null,
+      };
+      if (current) {
+        row.currentUnits += line.quantity;
+      } else {
+        row.previousUnits += line.quantity;
+      }
+      rows.set(line.menuItemId, row);
+    }
+  }
+  return [...rows.values()]
+    .filter((row) => row.currentUnits + row.previousUnits > 0)
+    .map((row) => ({
+      ...row,
+      changePercent:
+        row.previousUnits === 0
+          ? row.currentUnits > 0
+            ? null
+            : 0
+          : ((row.currentUnits - row.previousUnits) / row.previousUnits) * 100,
+    }))
+    .sort(
+      (a, b) =>
+        Math.abs(b.changePercent ?? 200) - Math.abs(a.changePercent ?? 200)
+    );
+}

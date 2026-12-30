@@ -110,3 +110,6 @@
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
 5. hardware integration (receipt printers, cash drawers, kitchen buzzers)
+76. ~~order audit timeline~~ (done: per-order chronological audit view — opened, items, payments, kitchen, delivery and closure events with amounts)
+77. ~~item velocity~~ (done: week-over-week unit movement report with trend percentages)
+78. ~~tauri shell hardening~~ (done: native customer-display window command — always-on-top second-screen window with focus-recall, enabled via `withGlobalTauri`; settings shortcut with browser-tab fallback)

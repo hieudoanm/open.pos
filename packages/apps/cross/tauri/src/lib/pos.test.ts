@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  orderTimeline,
+  itemVelocity,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -2003,5 +2005,105 @@ describe('shiftVarianceTrend', () => {
     const data = createSeedWorkspace();
     data.shifts = data.shifts.filter((shift) => shift.status !== 'closed');
     expect(shiftVarianceTrend(data).rows).toHaveLength(0);
+  });
+});
+
+describe('orderTimeline', () => {
+  it('orders events chronologically with amounts', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    )!;
+    const events = orderTimeline(order);
+    expect(events.length).toBeGreaterThan(1);
+    expect(events[0].kind).toBe('opened');
+    const timestamps = events.map((event) => event.at);
+    const sorted = [...timestamps].sort();
+    expect(timestamps).toEqual(sorted);
+    expect(events.at(-1)?.kind).toBe('closed');
+    const payments = events.filter((event) => event.kind === 'payment');
+    for (const payment of payments) {
+      expect(typeof payment.amount).toBe('number');
+    }
+  });
+
+  it('includes delivery milestones when present', () => {
+    const data = createSeedWorkspace();
+    const order = {
+      ...data.orders[0],
+      dispatchedAt: '2026-01-01T12:30:00',
+      deliveredAt: '2026-01-01T13:00:00',
+      driverName: 'Minh',
+    };
+    const events = orderTimeline(order);
+    expect(events.some((event) => event.kind === 'dispatched')).toBe(true);
+    expect(events.some((event) => event.kind === 'delivered')).toBe(true);
+    const dispatched = events.find((event) => event.kind === 'dispatched')!;
+    const delivered = events.find((event) => event.kind === 'delivered')!;
+    expect(dispatched.at < delivered.at).toBe(true);
+  });
+
+  it('marks cancelled checks as cancelled', () => {
+    const data = createSeedWorkspace();
+    const order = {
+      ...data.orders[0],
+      status: 'cancelled' as const,
+      cancelReason: 'customer left',
+    };
+    const events = orderTimeline(order);
+    const last = events.at(-1)!;
+    expect(last.kind).toBe('cancelled');
+    expect(last.label).toContain('customer left');
+  });
+});
+
+describe('itemVelocity', () => {
+  it('compares current and prior week units', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const recent = new Date(now.getTime() - 2 * dayMs).toISOString();
+    const older = new Date(now.getTime() - 10 * dayMs).toISOString();
+    const base = data.orders[0];
+    data.orders = [
+      {
+        ...base,
+        id: 'w1',
+        status: 'completed',
+        closedAt: recent,
+        lines: base.lines.map((line) => ({ ...line, quantity: 10 })),
+      },
+      {
+        ...base,
+        id: 'w2',
+        status: 'completed',
+        closedAt: older,
+        lines: base.lines.map((line) => ({ ...line, quantity: 5 })),
+      },
+    ];
+    const rows = itemVelocity(data.orders, now);
+    expect(rows.length).toBeGreaterThan(0);
+    const row = rows[0];
+    expect(row.currentUnits).toBe(10);
+    expect(row.previousUnits).toBe(5);
+    expect(row.changePercent).toBeCloseTo(100);
+  });
+
+  it('marks items with no prior-week sales as new (null trend)', () => {
+    const data = createSeedWorkspace();
+    const now = new Date();
+    const recent = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const base = data.orders[0];
+    data.orders = [
+      {
+        ...base,
+        id: 'w1',
+        status: 'completed',
+        closedAt: recent,
+        lines: base.lines.map((line) => ({ ...line, quantity: 3 })),
+      },
+    ];
+    const rows = itemVelocity(data.orders, now);
+    expect(rows[0].changePercent).toBeNull();
   });
 });

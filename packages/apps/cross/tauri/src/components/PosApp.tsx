@@ -31,6 +31,7 @@ import {
   PiBookOpenText,
   PiPrinter,
   PiTruck,
+  PiMonitor,
 } from 'react-icons/pi';
 
 import {
@@ -38,6 +39,8 @@ import {
   expiryState,
   expiryValueReport,
   customerSegments,
+  itemVelocity,
+  orderTimeline,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -403,6 +406,7 @@ export default function PosApp() {
     Record<string, string>
   >({});
   const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
+  const [auditOrderId, setAuditOrderId] = useState<string | null>(null);
   const [refundTargetId, setRefundTargetId] = useState<string | null>(null);
   const [refundQuantities, setRefundQuantities] = useState<
     Record<string, string>
@@ -596,6 +600,7 @@ export default function PosApp() {
         else if (customizingItemId) setCustomizingItemId(null);
         else if (operatorModalOpen) setOperatorModalOpen(false);
         else if (zReportShiftId) setZReportShiftId(null);
+        else if (auditOrderId) setAuditOrderId(null);
         return;
       }
       if (activeModule !== 'pos' || !selectedOrder) return;
@@ -3095,13 +3100,20 @@ const activeTicketCount = data.orders.reduce(
                           </span>
                         </td>
                         <td className="text-right">
-                          {order.status === 'completed' ? (
-                            <div className="flex justify-end gap-1">
-                              <button
-                                className="btn btn-ghost btn-xs"
-                                onClick={() => setReceiptOrderId(order.id)}>
-                                <PiReceipt /> Reprint
-                              </button>
+                          <div className="flex justify-end gap-1">
+                            <button
+                              className="btn btn-ghost btn-xs"
+                              aria-label={`Audit ${order.number}`}
+                              onClick={() => setAuditOrderId(order.id)}>
+                              Audit
+                            </button>
+                            {order.status === 'completed' ? (
+                              <>
+                                <button
+                                  className="btn btn-ghost btn-xs"
+                                  onClick={() => setReceiptOrderId(order.id)}>
+                                  <PiReceipt /> Reprint
+                                </button>
                               <button
                                 className="btn btn-ghost btn-xs"
                                 onClick={() =>
@@ -3122,8 +3134,9 @@ const activeTicketCount = data.orders.reduce(
                                 }}>
                                 Refund
                               </button>
-                            </div>
-                          ) : null}
+                              </>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -5921,6 +5934,66 @@ const activeTicketCount = data.orders.reduce(
               );
             })()}
           </Card>
+          <Card>
+            <h2 className="text-lg font-black">Item velocity — 7d vs prior 7d</h2>
+            {(() => {
+              const rows = itemVelocity(data.orders, now).slice(0, 10);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed sales in the last two weeks.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th className="text-right">This week</th>
+                        <th className="text-right">Prior</th>
+                        <th className="text-right">Trend</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.menuItemId}>
+                          <td>{row.name}</td>
+                          <td className="text-right font-mono">
+                            {row.currentUnits}
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.previousUnits}
+                          </td>
+                          <td className="text-right">
+                            {row.changePercent === null ? (
+                              <span className="badge badge-success badge-sm">
+                                new
+                              </span>
+                            ) : (
+                              <span
+                                className={cx(
+                                  'badge badge-sm',
+                                  row.changePercent > 10
+                                    ? 'badge-success'
+                                    : row.changePercent < -10
+                                      ? 'badge-error'
+                                      : 'badge-ghost'
+                                )}>
+                                {row.changePercent > 0 ? '+' : ''}
+                                {row.changePercent.toFixed(0)}%
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
         </div>
         <Card>
           <h2 className="text-lg font-black">Losses — waste, voids & refunds</h2>
@@ -6723,6 +6796,38 @@ const activeTicketCount = data.orders.reduce(
           </div>
           <div className="border-base-300 mt-4 border-t pt-4">
             <p className="text-base-content/55 text-sm font-bold">
+              Customer display
+            </p>
+            <p className="text-base-content/45 mt-1 text-xs">
+              Open the second-screen customer view — in the desktop shell it
+              opens as a native always-on-top window; in a browser it opens a
+              new tab.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm mt-2"
+              onClick={() => {
+                const tauri = (
+                  window as unknown as {
+                    __TAURI__?: { core?: { invoke?: (cmd: string) => Promise<unknown> } };
+                  }
+                ).__TAURI__;
+                const invoke = tauri?.core?.invoke;
+                if (invoke) {
+                  void invoke('open_customer_display');
+                  setNotice({
+                    kind: 'success',
+                    text: 'Customer display opened.',
+                  });
+                } else {
+                  window.open('/?display', '_blank');
+                }
+              }}>
+              <PiMonitor /> Open customer display
+            </button>
+          </div>
+          <div className="border-base-300 mt-4 border-t pt-4">
+            <p className="text-base-content/55 text-sm font-bold">
               Encrypted backup
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -7283,6 +7388,73 @@ const activeTicketCount = data.orders.reduce(
                         </button>
                       </form>
                     )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
+      {auditOrderId
+        ? (() => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === auditOrderId
+            );
+            if (!order) return null;
+            const events = orderTimeline(order);
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close audit view"
+                  onClick={() => setAuditOrderId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                  <div className="card-body">
+                    <h2 className="text-lg font-black">
+                      Audit — {order.number}
+                    </h2>
+                    <p className="text-base-content/50 text-xs">
+                      {CHANNEL_LABELS[order.channel]} ·{' '}
+                      {STATUS_LABELS[order.status]} · {events.length} events
+                    </p>
+                    <ol className="mt-4 space-y-2">
+                      {events.map((event, index) => (
+                        <li
+                          key={index}
+                          className="border-base-300 flex items-start justify-between gap-2 border-l-2 pl-3">
+                          <div>
+                            <p className="text-sm font-bold">{event.label}</p>
+                            {event.detail ? (
+                              <p className="text-base-content/50 text-xs">
+                                {event.detail}
+                              </p>
+                            ) : null}
+                          </div>
+                          <div className="text-right">
+                            <p className="text-base-content/50 font-mono text-xs">
+                              {formatTime(event.at)}
+                            </p>
+                            {event.amount !== undefined ? (
+                              <p
+                                className={cx(
+                                  'font-mono text-xs font-bold',
+                                  event.amount < 0 ? 'text-error' : ''
+                                )}>
+                                {event.amount < 0 ? '−' : ''}
+                                {formatVnd(Math.abs(event.amount))}
+                              </p>
+                            ) : null}
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                    <div className="card-actions mt-4 justify-end">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setAuditOrderId(null)}>
+                        Close
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
