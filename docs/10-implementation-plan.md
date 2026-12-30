@@ -91,6 +91,9 @@
 61. ~~delivery dispatch~~ (done: address capture, driver assignment, delivery tracking)
 62. ~~menu engineering~~ (done: popularity-vs-margin quadrant analysis)
 63. ~~expiry value at risk~~ (done: stock value expiring within 30 days)
+64. ~~market basket analysis~~ (done: frequently paired items report)
+65. ~~customer segments~~ (done: recency/frequency/spend segmentation)
+66. ~~reservation no-shows~~ (done: no-show tracking with rate analytics)
 
 ## Next vertical slices
 

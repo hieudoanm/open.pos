@@ -274,6 +274,7 @@ export interface PosState {
   createReservation: (input: Omit<Reservation, 'id' | 'status'>) => string;
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
+  markNoShow: (reservationId: string) => void;
   exportWorkspace: () => string;
   importWorkspace: (json: string) => void;
   resetWorkspace: () => void;
@@ -2700,6 +2701,27 @@ export function usePos(): PosState {
     [createOrder, data.waitlist, data.tables]
   );
 
+  const markNoShow = useCallback(
+    (reservationId: string) => {
+      const reservation = data.reservations.find(
+        (candidate) => candidate.id === reservationId
+      );
+      if (!reservation) throw new Error('Reservation not found.');
+      if (reservation.status !== 'booked') {
+        throw new Error('Only booked reservations can be marked no-show.');
+      }
+      setData((current) => ({
+        ...current,
+        reservations: current.reservations.map((candidate) =>
+          candidate.id === reservationId
+            ? { ...candidate, status: 'noShow' as const }
+            : candidate
+        ),
+      }));
+    },
+    [data.reservations]
+  );
+
   const cancelReservation = useCallback((reservationId: string) => {
     setData((current) => ({
       ...current,
@@ -2807,6 +2829,7 @@ export function usePos(): PosState {
     createReservation,
     seatReservation,
     cancelReservation,
+    markNoShow,
     exportWorkspace,
     importWorkspace,
     resetWorkspace,

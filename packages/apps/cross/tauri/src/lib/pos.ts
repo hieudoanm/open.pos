@@ -1507,3 +1507,116 @@ export function expiryValueReport(
   }
   return rows.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
 }
+
+export interface BasketPair {
+  itemA: string;
+  itemB: string;
+  nameA: string;
+  nameB: string;
+  count: number;
+  share: number;
+}
+
+export function marketBasket(orders: Order[]): BasketPair[] {
+  const baskets: Set<string>[] = [];
+  const names = new Map<string, string>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    const items = new Set<string>();
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      items.add(line.menuItemId);
+      names.set(line.menuItemId, line.name);
+    }
+    if (items.size >= 2) baskets.push(items);
+  }
+  const counts = new Map<string, number>();
+  for (const basket of baskets) {
+    const ids = [...basket].sort();
+    for (let a = 0; a < ids.length; a++) {
+      for (let b = a + 1; b < ids.length; b++) {
+        const key = `${ids[a]}|${ids[b]}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  return [...counts.entries()]
+    .map(([key, count]) => {
+      const [itemA, itemB] = key.split('|');
+      return {
+        itemA,
+        itemB,
+        nameA: names.get(itemA) ?? itemA,
+        nameB: names.get(itemB) ?? itemB,
+        count,
+        share: baskets.length === 0 ? 0 : count / baskets.length,
+      };
+    })
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 15);
+}
+
+export type CustomerSegment = 'vip' | 'regular' | 'new' | 'atRisk' | 'lost';
+
+export interface CustomerSegmentRow {
+  customerId: string;
+  recencyDays: number | null;
+  frequency: number;
+  spend: number;
+  segment: CustomerSegment;
+}
+
+export function customerSegments(
+  data: WorkspaceData,
+  now: Date = new Date()
+): CustomerSegmentRow[] {
+  const stats = new Map<
+    string,
+    { last: string; frequency: number; spend: number }
+  >();
+  for (const order of data.orders) {
+    if (order.status !== 'completed' || !order.customerId) continue;
+    const closedAt = order.closedAt ?? order.openedAt;
+    const row = stats.get(order.customerId) ?? {
+      last: closedAt,
+      frequency: 0,
+      spend: 0,
+    };
+    row.frequency += 1;
+    row.spend += calculateOrderTotals(order).total;
+    if (closedAt > row.last) row.last = closedAt;
+    stats.set(order.customerId, row);
+  }
+  return data.customers
+    .map((customer) => {
+      const stat = stats.get(customer.id);
+      const recencyDays = stat
+        ? Math.floor(
+            (now.getTime() - new Date(stat.last).getTime()) /
+              (24 * 60 * 60 * 1000)
+          )
+        : null;
+      const frequency = stat?.frequency ?? 0;
+      const spend = stat?.spend ?? 0;
+      const segment: CustomerSegment =
+        recencyDays === null
+          ? 'new'
+          : recencyDays > 90
+            ? 'lost'
+            : recencyDays > 30
+              ? 'atRisk'
+              : frequency >= 5
+                ? 'vip'
+                : frequency >= 2
+                  ? 'regular'
+                  : 'new';
+      return {
+        customerId: customer.id,
+        recencyDays,
+        frequency,
+        spend,
+        segment,
+      };
+    })
+    .sort((a, b) => b.spend - a.spend);
+}

@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  marketBasket,
+  customerSegments,
   menuEngineering,
   expiryValueReport,
   prepTargetPerformance,
@@ -1649,5 +1651,107 @@ describe('expiryValueReport', () => {
     }));
     const rows = expiryValueReport(data, now);
     expect(rows).toHaveLength(1);
+  });
+});
+
+describe('marketBasket', () => {
+  it('counts item pairs across completed orders', () => {
+    const data = createSeedWorkspace();
+    const completed = data.orders.filter(
+      (order) => order.status === 'completed'
+    );
+    const pairs = marketBasket(completed);
+    if (completed.some((order) => order.lines.length >= 2)) {
+      expect(pairs.length).toBeGreaterThan(0);
+      const top = pairs[0];
+      expect(top.count).toBeGreaterThan(0);
+      expect(top.share).toBeGreaterThan(0);
+      expect(top.share).toBeLessThanOrEqual(1);
+      expect(top.nameA).not.toBe(top.nameB);
+    }
+  });
+
+  it('ignores open and cancelled orders', () => {
+    const data = createSeedWorkspace();
+    data.orders = data.orders.filter(
+      (order) => order.status !== 'completed'
+    );
+    expect(marketBasket(data.orders)).toEqual([]);
+  });
+
+  it('counts each pair once per order regardless of quantity', () => {
+    const data = createSeedWorkspace();
+    const order = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    )!;
+    const [a, b] = [order.lines[0], order.lines[1] ?? order.lines[0]];
+    order.lines = [
+      { ...a, quantity: 5, status: 'served' as const },
+      { ...b, menuItemId: 'other-item', name: 'Other', quantity: 1, status: 'served' as const },
+    ];
+    data.orders = [order];
+    const pairs = marketBasket(data.orders);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].count).toBe(1);
+    expect(pairs[0].share).toBe(1);
+  });
+});
+
+describe('customerSegments', () => {
+  const buildData = () => {
+    const data = createSeedWorkspace();
+    return data;
+  };
+
+  it('segments customers by recency and frequency', () => {
+    const data = buildData();
+    const now = new Date('2026-01-31T12:00:00');
+    const customer = data.customers[0];
+    const mkOrder = (closedAt: string): Order => ({
+      ...data.orders[0],
+      id: `ord-${closedAt}`,
+      customerId: customer.id,
+      status: 'completed',
+      closedAt,
+    });
+    data.orders = [
+      mkOrder('2026-01-30T10:00:00'),
+      mkOrder('2026-01-28T10:00:00'),
+      mkOrder('2026-01-25T10:00:00'),
+      mkOrder('2026-01-20T10:00:00'),
+      mkOrder('2026-01-15T10:00:00'),
+    ];
+    const rows = customerSegments(data, now);
+    const row = rows.find((entry) => entry.customerId === customer.id)!;
+    expect(row.frequency).toBe(5);
+    expect(row.recencyDays).toBe(1);
+    expect(row.segment).toBe('vip');
+  });
+
+  it('marks stale customers at-risk then lost', () => {
+    const data = buildData();
+    const now = new Date('2026-06-30T12:00:00');
+    const customer = data.customers[0];
+    data.orders = [
+      {
+        ...data.orders[0],
+        id: 'ord-old',
+        customerId: customer.id,
+        status: 'completed',
+        closedAt: '2026-03-01T10:00:00',
+      },
+    ];
+    const rows = customerSegments(data, now);
+    const row = rows.find((entry) => entry.customerId === customer.id)!;
+    expect(row.segment).toBe('lost');
+    expect(row.recencyDays).toBeGreaterThan(90);
+  });
+
+  it('customers without orders are new', () => {
+    const data = buildData();
+    data.orders = [];
+    const rows = customerSegments(data, new Date());
+    expect(rows.every((row) => row.segment === 'new')).toBe(true);
+    expect(rows.every((row) => row.recencyDays === null)).toBe(true);
   });
 });

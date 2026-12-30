@@ -186,7 +186,7 @@ export interface Reservation {
   partySize: number;
   startsAt: string;
   tableId?: string;
-  status: 'booked' | 'seated' | 'completed' | 'cancelled';
+  status: 'booked' | 'seated' | 'completed' | 'cancelled' | 'noShow';
   note: string;
   depositAmount?: number;
   depositMethod?: PaymentMethod;

@@ -2517,3 +2517,35 @@ describe('delivery dispatch', () => {
     ).toThrow(/delivery/);
   });
 });
+
+describe('reservation no-shows', () => {
+  it('marks a booked reservation as no-show', async () => {
+    const { result } = await setup();
+    const booked = result.current.data.reservations.find(
+      (reservation) => reservation.status === 'booked'
+    )!;
+    act(() => {
+      result.current.markNoShow(booked.id);
+    });
+    expect(
+      result.current.data.reservations.find(
+        (reservation) => reservation.id === booked.id
+      )?.status
+    ).toBe('noShow');
+  });
+
+  it('rejects no-show for non-booked reservations', async () => {
+    const { result } = await setup();
+    const booked = result.current.data.reservations.find(
+      (reservation) => reservation.status === 'booked'
+    )!;
+    act(() => {
+      result.current.cancelReservation(booked.id);
+    });
+    expect(() =>
+      act(() => {
+        result.current.markNoShow(booked.id);
+      })
+    ).toThrow(/booked/);
+  });
+});

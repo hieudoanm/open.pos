@@ -37,6 +37,8 @@ import {
   buildLossReport,
   expiryState,
   expiryValueReport,
+  customerSegments,
+  marketBasket,
   menuEngineering,
   prepTargetPerformance,
   staffPerformance,
@@ -4490,7 +4492,35 @@ const activeTicketCount = data.orders.reduce(
           </form>
         </Card>
         <Card>
-          <h2 className="text-lg font-black">Bookings</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-black">Bookings</h2>
+            {(() => {
+              const finished = data.reservations.filter(
+                (reservation) =>
+                  reservation.status === 'completed' ||
+                  reservation.status === 'seated' ||
+                  reservation.status === 'noShow'
+              );
+              const noShows = finished.filter(
+                (reservation) => reservation.status === 'noShow'
+              ).length;
+              if (finished.length === 0) return null;
+              const rate = Math.round((noShows / finished.length) * 100);
+              return (
+                <span
+                  className={cx(
+                    'badge badge-sm',
+                    rate > 15
+                      ? 'badge-error'
+                      : rate > 5
+                        ? 'badge-warning'
+                        : 'badge-success'
+                  )}>
+                  {rate}% no-show ({noShows}/{finished.length})
+                </span>
+              );
+            })()}
+          </div>
           <div className="mt-4 overflow-x-auto">
             <table className="table-sm table">
               <thead>
@@ -4543,6 +4573,16 @@ const activeTicketCount = data.orders.reduce(
                               }, 'Reservation seated.')
                             }>
                             Seat
+                          </button>
+                          <button
+                            className="btn btn-warning btn-xs"
+                            onClick={() =>
+                              run(
+                                () => pos.markNoShow(reservation.id),
+                                'Marked as no-show.'
+                              )
+                            }>
+                            No-show
                           </button>
                           <button
                             className="btn btn-ghost btn-xs text-error"
@@ -5419,6 +5459,135 @@ const activeTicketCount = data.orders.reduce(
                     </tbody>
                   </table>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Frequently paired items</h2>
+            {(() => {
+              const pairs = marketBasket(data.orders);
+              if (pairs.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    Not enough multi-item orders yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Pair</th>
+                        <th className="text-right">Orders</th>
+                        <th className="text-right">Share</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pairs.slice(0, 10).map((pair) => (
+                        <tr key={`${pair.itemA}|${pair.itemB}`}>
+                          <td>
+                            {pair.nameA}{' '}
+                            <span className="text-base-content/40">+</span>{' '}
+                            {pair.nameB}
+                          </td>
+                          <td className="text-right font-mono">{pair.count}</td>
+                          <td className="text-right font-mono">
+                            {(pair.share * 100).toFixed(0)}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Customer segments</h2>
+            {(() => {
+              const rows = customerSegments(data, now).filter(
+                (row) => row.frequency > 0 || row.recencyDays === null
+              );
+              const counts = rows.reduce(
+                (acc, row) => {
+                  acc[row.segment] = (acc[row.segment] ?? 0) + 1;
+                  return acc;
+                },
+                {} as Record<string, number>
+              );
+              const badges: Record<string, string> = {
+                vip: 'badge-success',
+                regular: 'badge-info',
+                new: 'badge-ghost',
+                atRisk: 'badge-warning',
+                lost: 'badge-error',
+              };
+              const labels: Record<string, string> = {
+                vip: 'VIP',
+                regular: 'Regular',
+                new: 'New',
+                atRisk: 'At risk',
+                lost: 'Lost',
+              };
+              return (
+                <>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {(['vip', 'regular', 'new', 'atRisk', 'lost'] as const).map(
+                      (segment) => (
+                        <span
+                          key={segment}
+                          className={cx('badge badge-sm', badges[segment])}>
+                          {labels[segment]}: {counts[segment] ?? 0}
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Customer</th>
+                          <th className="text-right">Visits</th>
+                          <th className="text-right">Spend</th>
+                          <th className="text-right">Last visit</th>
+                          <th>Segment</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice(0, 8).map((row) => (
+                          <tr key={row.customerId}>
+                            <td>
+                              {data.customers.find(
+                                (customer) => customer.id === row.customerId
+                              )?.name ?? row.customerId}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.frequency}
+                            </td>
+                            <td className="text-right font-mono">
+                              {formatVnd(row.spend)}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.recencyDays === null
+                                ? '—'
+                                : `${row.recencyDays}d ago`}
+                            </td>
+                            <td>
+                              <span
+                                className={cx(
+                                  'badge badge-sm',
+                                  badges[row.segment]
+                                )}>
+                                {labels[row.segment]}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               );
             })()}
           </Card>
