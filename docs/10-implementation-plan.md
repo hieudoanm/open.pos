@@ -167,3 +167,6 @@
 130. ~~even-split payment helper~~ (done: ÷2/÷3/÷4 quick buttons in the payment panel filling an equal share of the balance)
 131. ~~loyalty liability report~~ (done: outstanding points, redemption-value exposure, per-tier breakdown and redemption history)
 132. ~~prep time by item~~ (done: per-item sent-to-ready averages ranked slowest first with severity badges)
+133. ~~inventory valuation~~ (done: total stock value at latest purchase cost with per-ingredient breakdown)
+134. ~~staff shift scheduling~~ (done: planned-shift rota with validated dates/times, add/remove in the team section)
+135. ~~promotion usage report~~ (done: per-promotion application counts and discount value given)

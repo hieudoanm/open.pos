@@ -3747,3 +3747,60 @@ describe('customer merging', () => {
     ).toThrow(/Target customer not found/);
   });
 });
+
+describe('shift planning', () => {
+  it('adds and removes planned shifts', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.addShiftPlan({
+        staffName: 'Linh',
+        date: '2026-02-01',
+        startTime: '08:00',
+        endTime: '16:00',
+        note: 'opener',
+      });
+    });
+    const plans = result.current.data.shiftPlans ?? [];
+    expect(plans).toHaveLength(1);
+    expect(plans[0].staffName).toBe('Linh');
+    expect(plans[0].note).toBe('opener');
+    act(() => {
+      result.current.removeShiftPlan(plans[0].id);
+    });
+    expect(result.current.data.shiftPlans ?? []).toHaveLength(0);
+  });
+
+  it('validates name, date format and time ordering', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() =>
+      act(() => {
+        result.current.addShiftPlan({
+          staffName: ' ',
+          date: '2026-02-01',
+          startTime: '08:00',
+          endTime: '16:00',
+        });
+      })
+    ).toThrow(/Staff name is required/);
+    expect(() =>
+      act(() => {
+        result.current.addShiftPlan({
+          staffName: 'Linh',
+          date: '01/02/2026',
+          startTime: '08:00',
+          endTime: '16:00',
+        });
+      })
+    ).toThrow(/YYYY-MM-DD/);
+    expect(() =>
+      act(() => {
+        result.current.addShiftPlan({
+          staffName: 'Linh',
+          date: '2026-02-01',
+          startTime: '16:00',
+          endTime: '08:00',
+        });
+      })
+    ).toThrow(/after start/);
+  });
+});

@@ -7,6 +7,8 @@ import {
   ingredientPriceTrends,
   loyaltyLiability,
   prepTimeByItem,
+  inventoryValuation,
+  promoUsageReport,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3413,5 +3415,67 @@ describe('prepTimeByItem', () => {
         },
       ] as never)
     ).toHaveLength(0);
+  });
+});
+
+describe('inventoryValuation', () => {
+  it('values stock at the latest purchase cost', () => {
+    const result = inventoryValuation(
+      [{ id: 'ing-a', sku: 'FLR', name: 'Flour', unit: 'kg', onHand: 4, unitCost: 5000, reorderPoint: 1 }],
+      [
+        {
+          ingredientId: 'ing-a',
+          type: 'purchase',
+          unitCost: 6000,
+          createdAt: '2026-01-01T09:00:00',
+        },
+        {
+          ingredientId: 'ing-a',
+          type: 'purchase',
+          unitCost: 8000,
+          createdAt: '2026-01-02T09:00:00',
+        },
+      ]
+    );
+    expect(result.rows[0].unitCost).toBe(8000);
+    expect(result.rows[0].value).toBe(32000);
+    expect(result.totalValue).toBe(32000);
+  });
+
+  it('falls back to the ingredient base cost without purchases', () => {
+    const result = inventoryValuation(
+      [{ id: 'ing-a', sku: 'FLR', name: 'Flour', unit: 'kg', onHand: 2, unitCost: 5000, reorderPoint: 1 }],
+      []
+    );
+    expect(result.rows[0].value).toBe(10000);
+  });
+});
+
+describe('promoUsageReport', () => {
+  it('aggregates applications and discount value per promotion', () => {
+    const rows = promoUsageReport([
+      {
+        status: 'completed',
+        appliedPromotions: [
+          { id: 'promo-a', name: 'Happy hour', amount: 15000 },
+        ],
+      },
+      {
+        status: 'completed',
+        appliedPromotions: [
+          { id: 'promo-a', name: 'Happy hour', amount: 15000 },
+          { id: 'promo-b', name: 'Lunch bundle', amount: 8000 },
+        ],
+      },
+      {
+        status: 'open',
+        appliedPromotions: [{ id: 'promo-a', name: 'Happy hour', amount: 1 }],
+      },
+    ] as never);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].promotionId).toBe('promo-a');
+    expect(rows[0].timesApplied).toBe(2);
+    expect(rows[0].discountValue).toBe(30000);
+    expect(rows[1].discountValue).toBe(8000);
   });
 });

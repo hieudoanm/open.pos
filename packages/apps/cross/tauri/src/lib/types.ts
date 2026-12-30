@@ -320,6 +320,15 @@ export interface TabSettlement {
   note?: string;
 }
 
+export interface ShiftPlan {
+  id: string;
+  staffName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  note?: string;
+}
+
 export interface WorkspaceData {
   schemaVersion: 1;
   restaurant: RestaurantProfile;
@@ -342,6 +351,7 @@ export interface WorkspaceData {
   cashEvents?: CashEvent[];
   tabSettlements?: TabSettlement[];
   giftCards?: GiftCard[];
+  shiftPlans?: ShiftPlan[];
   priceHistory?: PriceChange[];
   productionRecipes?: ProductionRecipe[];
   waitlist?: WaitlistEntry[];

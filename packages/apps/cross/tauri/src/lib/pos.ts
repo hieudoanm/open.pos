@@ -3288,3 +3288,73 @@ export function prepTimeByItem(orders: Order[]): ItemPrepTimeRow[] {
     }))
     .sort((a, b) => b.averageMinutes - a.averageMinutes);
 }
+
+export interface InventoryValuationRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  onHand: number;
+  unitCost: number;
+  value: number;
+}
+
+export function inventoryValuation(
+  ingredients: Ingredient[],
+  movements: {
+    ingredientId: string;
+    type: string;
+    unitCost?: number;
+    createdAt: string;
+  }[]
+): { rows: InventoryValuationRow[]; totalValue: number } {
+  const rows = ingredients.map((ingredient) => {
+    const latestPurchase = movements
+      .filter(
+        (movement) =>
+          movement.ingredientId === ingredient.id &&
+          movement.type === 'purchase' &&
+          movement.unitCost
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const unitCost = latestPurchase?.unitCost ?? ingredient.unitCost ?? 0;
+    return {
+      ingredientId: ingredient.id,
+      name: ingredient.name,
+      unit: ingredient.unit,
+      onHand: ingredient.onHand,
+      unitCost,
+      value: Math.round(ingredient.onHand * unitCost),
+    };
+  });
+  rows.sort((a, b) => b.value - a.value);
+  return {
+    rows,
+    totalValue: rows.reduce((sum, row) => sum + row.value, 0),
+  };
+}
+
+export interface PromoUsageRow {
+  promotionId: string;
+  name: string;
+  timesApplied: number;
+  discountValue: number;
+}
+
+export function promoUsageReport(orders: Order[]): PromoUsageRow[] {
+  const rows = new Map<string, PromoUsageRow>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    for (const applied of order.appliedPromotions ?? []) {
+      const row = rows.get(applied.id) ?? {
+        promotionId: applied.id,
+        name: applied.name,
+        timesApplied: 0,
+        discountValue: 0,
+      };
+      row.timesApplied += 1;
+      row.discountValue += applied.amount;
+      rows.set(applied.id, row);
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.discountValue - a.discountValue);
+}

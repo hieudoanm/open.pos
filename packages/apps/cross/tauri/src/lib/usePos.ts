@@ -120,6 +120,14 @@ export interface PosState {
     reason: string
   ) => void;
   mergeCustomers: (sourceId: string, targetId: string) => void;
+  addShiftPlan: (input: {
+    staffName: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    note?: string;
+  }) => void;
+  removeShiftPlan: (planId: string) => void;
   correctTimePunch: (
     entryId: string,
     clockInAt: string,
@@ -960,6 +968,56 @@ export function usePos(): PosState {
     },
     [data.customers]
   );
+
+  const addShiftPlan = useCallback(
+    (input: {
+      staffName: string;
+      date: string;
+      startTime: string;
+      endTime: string;
+      note?: string;
+    }) => {
+      if (!input.staffName.trim()) {
+        throw new Error('Staff name is required.');
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
+        throw new Error('Date must be YYYY-MM-DD.');
+      }
+      if (
+        !/^\d{2}:\d{2}$/.test(input.startTime) ||
+        !/^\d{2}:\d{2}$/.test(input.endTime)
+      ) {
+        throw new Error('Times must be HH:MM.');
+      }
+      if (input.endTime <= input.startTime) {
+        throw new Error('End time must be after start time.');
+      }
+      setData((current) => ({
+        ...current,
+        shiftPlans: [
+          ...(current.shiftPlans ?? []),
+          {
+            id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            staffName: input.staffName.trim(),
+            date: input.date,
+            startTime: input.startTime,
+            endTime: input.endTime,
+            note: input.note?.trim() || undefined,
+          },
+        ],
+      }));
+    },
+    []
+  );
+
+  const removeShiftPlan = useCallback((planId: string) => {
+    setData((current) => ({
+      ...current,
+      shiftPlans: (current.shiftPlans ?? []).filter(
+        (plan) => plan.id !== planId
+      ),
+    }));
+  }, []);
 
   const correctTimePunch = useCallback(
     (entryId: string, clockInAt: string, clockOutAt?: string) => {
@@ -3783,6 +3841,8 @@ export function usePos(): PosState {
     toggleStaffMeal,
     adjustLoyaltyPoints,
     mergeCustomers,
+    addShiftPlan,
+    removeShiftPlan,
     correctTimePunch,
     updateCustomer,
     cloneMenuItem,

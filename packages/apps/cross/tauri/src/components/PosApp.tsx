@@ -72,6 +72,8 @@ import {
   ingredientPriceTrends,
   loyaltyLiability,
   prepTimeByItem,
+  inventoryValuation,
+  promoUsageReport,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -7321,6 +7323,76 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Inventory valuation</h2>
+            {(() => {
+              const valuation = inventoryValuation(
+                data.ingredients,
+                data.stockMovements
+              );
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    Total stock value{' '}
+                    <span className="font-mono font-black">
+                      {formatVnd(valuation.totalValue)}
+                    </span>
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {valuation.rows.slice(0, 6).map((row) => (
+                      <li
+                        key={row.ingredientId}
+                        className="flex items-center justify-between gap-2 text-sm"
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {row.name}
+                        </span>
+                        <span className="text-base-content/50 font-mono text-xs">
+                          {row.onHand} {row.unit} @ {formatVnd(row.unitCost)}
+                        </span>
+                        <span className="font-mono font-bold">
+                          {formatVnd(row.value)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Promotion usage</h2>
+            {(() => {
+              const rows = promoUsageReport(data.orders).slice(0, 8);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No promotions applied on completed orders yet.
+                  </p>
+                );
+              }
+              return (
+                <ul className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <li
+                      key={row.promotionId}
+                      className="flex items-center justify-between gap-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {row.name}
+                      </span>
+                      <span className="text-base-content/50 text-xs">
+                        {row.timesApplied}×
+                      </span>
+                      <span className="text-error font-mono font-bold">
+                        −{formatVnd(row.discountValue)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Loyalty liability</h2>
             {(() => {
               const liability = loyaltyLiability(data.customers, data.orders);
@@ -8968,6 +9040,112 @@ const activeTicketCount = data.orders.reduce(
               );
             })}
           </div>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Shift schedule</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Plan upcoming staff shifts — informational rota for the team.
+          </p>
+          <form
+            className="mt-3 grid grid-cols-2 gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              run(
+                () =>
+                  pos.addShiftPlan({
+                    staffName: String(form.get('staffName') ?? ''),
+                    date: String(form.get('date') ?? ''),
+                    startTime: String(form.get('startTime') ?? ''),
+                    endTime: String(form.get('endTime') ?? ''),
+                    note: String(form.get('note') ?? '') || undefined,
+                  }),
+                'Shift planned.'
+              );
+              event.currentTarget.reset();
+            }}>
+            <input
+              className="input input-bordered input-xs"
+              name="staffName"
+              placeholder="Staff name"
+              aria-label="Shift staff name"
+              required
+            />
+            <input
+              className="input input-bordered input-xs"
+              type="date"
+              name="date"
+              aria-label="Shift date"
+              required
+            />
+            <input
+              className="input input-bordered input-xs"
+              type="time"
+              name="startTime"
+              aria-label="Shift start"
+              required
+            />
+            <input
+              className="input input-bordered input-xs"
+              type="time"
+              name="endTime"
+              aria-label="Shift end"
+              required
+            />
+            <input
+              className="input input-bordered input-xs col-span-2"
+              name="note"
+              placeholder="Note (optional)"
+              aria-label="Shift note"
+            />
+            <button
+              className="btn btn-neutral btn-xs col-span-2"
+              type="submit">
+              Plan shift
+            </button>
+          </form>
+          <ul className="mt-3 space-y-1">
+            {(data.shiftPlans ?? [])
+              .slice()
+              .sort((a, b) =>
+                `${a.date}T${a.startTime}`.localeCompare(
+                  `${b.date}T${b.startTime}`
+                )
+              )
+              .slice(0, 12)
+              .map((plan) => (
+                <li
+                  key={plan.id}
+                  className="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="font-bold">{plan.staffName}</span>{' '}
+                    <span className="text-base-content/50 font-mono text-xs">
+                      {plan.date.slice(5)} {plan.startTime}–{plan.endTime}
+                    </span>
+                    {plan.note && (
+                      <span className="text-base-content/40 text-xs">
+                        {' '}
+                        · {plan.note}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    className="btn btn-ghost btn-xs text-error"
+                    aria-label={`Remove shift for ${plan.staffName}`}
+                    onClick={() =>
+                      run(() => pos.removeShiftPlan(plan.id), 'Shift removed.')
+                    }>
+                    ×
+                  </button>
+                </li>
+              ))}
+            {(data.shiftPlans ?? []).length === 0 && (
+              <li className="text-base-content/50 text-sm">
+                No shifts planned yet.
+              </li>
+            )}
+          </ul>
         </Card>
         <Card>
           <h2 className="text-lg font-black">Punch correction</h2>
