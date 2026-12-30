@@ -52,6 +52,7 @@ import {
   dayDigest,
   laborEfficiency,
   prepList,
+  vatSummary,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -383,6 +384,7 @@ export default function PosApp() {
   const [customModifierIds, setCustomModifierIds] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
   const [customHeld, setCustomHeld] = useState(false);
+  const [customCourse, setCustomCourse] = useState('');
   const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
   const [splitMode, setSplitMode] = useState(false);
   const [splitLineIds, setSplitLineIds] = useState<string[]>([]);
@@ -425,7 +427,7 @@ export default function PosApp() {
   >({});
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
   const [refundNote, setRefundNote] = useState('');
-  const [cashType, setCashType] = useState<'payIn' | 'payOut'>('payOut');
+  const [cashType, setCashType] = useState<'payIn' | 'payOut' | 'noSale'>('payOut');
   const [cashAmount, setCashAmount] = useState('');
   const [cashNote, setCashNote] = useState('');
   const [transferIngredientId, setTransferIngredientId] = useState('');
@@ -825,6 +827,7 @@ const activeTicketCount = data.orders.reduce(
     setCustomModifierIds(defaultModifierIds(item, data));
     setCustomNote('');
     setCustomHeld(false);
+    setCustomCourse('');
   };
 
   const addCustomizedLine = () => {
@@ -836,7 +839,8 @@ const activeTicketCount = data.orders.reduce(
         Number(customQuantity) || 1,
         customModifierIds,
         customNote,
-        customHeld
+        customHeld,
+        customCourse ? Number(customCourse) : undefined
       );
       setCustomizingItemId(null);
     }, `${customizingItem.name} added.`);
@@ -1366,6 +1370,11 @@ const activeTicketCount = data.orders.reduce(
                         )}>
                         {line.status}
                       </span>
+                      {line.course ? (
+                        <span className="badge badge-info badge-sm">
+                          c{line.course}
+                        </span>
+                      ) : null}
                       {line.held ? (
                         <span className="badge badge-warning badge-sm">
                           held
@@ -1830,16 +1839,39 @@ const activeTicketCount = data.orders.reduce(
                 {selectedOrder.lines.some(
                   (line) => line.status === 'queued' && line.held
                 ) ? (
-                  <button
-                    className="btn btn-warning btn-sm"
-                    onClick={() =>
-                      run(
-                        () => pos.fireHeldLines(selectedOrder.id),
-                        'Held courses fired to the kitchen.'
-                      )
-                    }>
-                    <PiBell /> Fire held
-                  </button>
+                  <>
+                    {[...new Set(
+                      selectedOrder.lines
+                        .filter(
+                          (line) => line.status === 'queued' && line.held && line.course
+                        )
+                        .map((line) => line.course!)
+                    )]
+                      .sort((a, b) => a - b)
+                      .map((course) => (
+                        <button
+                          key={course}
+                          className="btn btn-warning btn-sm"
+                          onClick={() =>
+                            run(
+                              () => pos.fireHeldLines(selectedOrder.id, course),
+                              `Course ${course} fired.`
+                            )
+                          }>
+                          <PiBell /> Fire c{course}
+                        </button>
+                      ))}
+                    <button
+                      className="btn btn-warning btn-outline btn-sm"
+                      onClick={() =>
+                        run(
+                          () => pos.fireHeldLines(selectedOrder.id),
+                          'Held courses fired to the kitchen.'
+                        )
+                      }>
+                      <PiBell /> Fire all
+                    </button>
+                  </>
                 ) : null}
                 <button
                   className="btn btn-ghost btn-sm"
@@ -3797,6 +3829,11 @@ const activeTicketCount = data.orders.reduce(
                         <div>
                           <p className="font-bold">
                             {line.quantity} × {line.name}
+                            {line.course ? (
+                              <span className="badge badge-info badge-xs ml-1">
+                                c{line.course}
+                              </span>
+                            ) : null}
                           </p>
                           <p className="text-base-content/50 font-mono text-xs">
                             {order.number} · {formatTime(order.openedAt)}
@@ -6387,6 +6424,56 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">VAT summary</h2>
+            {(() => {
+              const rows = vatSummary(data.orders);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed sales yet.
+                  </p>
+                );
+              }
+              const totalVat = rows.reduce((sum, row) => sum + row.vatCollected, 0);
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    {formatVnd(Math.round(totalVat))} VAT collected across
+                    completed orders, after discount allocation.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Rate</th>
+                          <th className="text-right">Taxable sales</th>
+                          <th className="text-right">VAT collected</th>
+                          <th className="text-right">Units</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row.vatRate}>
+                            <td className="font-mono font-bold">
+                              {(row.vatRate * 100).toFixed(0)}%
+                            </td>
+                            <td className="text-right font-mono">
+                              {formatVnd(Math.round(row.taxableSales))}
+                            </td>
+                            <td className="text-right font-mono font-bold">
+                              {formatVnd(row.vatCollected)}
+                            </td>
+                            <td className="text-right font-mono">{row.units}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Loss control</h2>
             {(() => {
               const rows = lossControlReport(data.orders, data.staff);
@@ -6904,7 +6991,7 @@ const activeTicketCount = data.orders.reduce(
                         amount: Number(cashAmount),
                         note: cashNote,
                       }),
-                    cashType === 'payIn' ? 'Pay-in recorded.' : 'Pay-out recorded.'
+                    cashType === 'noSale' ? 'No-sale drawer open recorded.' : cashType === 'payIn' ? 'Pay-in recorded.' : 'Pay-out recorded.'
                   );
                   setCashAmount('');
                   setCashNote('');
@@ -6914,22 +7001,28 @@ const activeTicketCount = data.orders.reduce(
                   aria-label="Cash event type"
                   value={cashType}
                   onChange={(event) =>
-                    setCashType(event.target.value as 'payIn' | 'payOut')
+                    setCashType(event.target.value as 'payIn' | 'payOut' | 'noSale')
                   }>
                   <option value="payOut">Pay-out</option>
                   <option value="payIn">Pay-in</option>
+                  <option value="noSale">No-sale open</option>
                 </select>
                 <input
                   className="input input-bordered input-sm"
                   type="number"
                   min="0"
                   placeholder="Amount"
-                  value={cashAmount}
+                  disabled={cashType === 'noSale'}
+                  value={cashType === 'noSale' ? '' : cashAmount}
                   onChange={(event) => setCashAmount(event.target.value)}
                 />
                 <input
                   className="input input-bordered input-sm"
-                  placeholder="Reason (e.g. supplier COD, float top-up)"
+                  placeholder={
+                    cashType === 'noSale'
+                      ? 'Reason required — e.g. change for a customer'
+                      : 'Reason (e.g. supplier COD, float top-up)'
+                  }
                   value={cashNote}
                   onChange={(event) => setCashNote(event.target.value)}
                 />
@@ -6951,9 +7044,15 @@ const activeTicketCount = data.orders.reduce(
                             'badge badge-xs mr-2',
                             event.type === 'payIn'
                               ? 'badge-success'
-                              : 'badge-warning'
+                              : event.type === 'noSale'
+                                ? 'badge-error'
+                                : 'badge-warning'
                           )}>
-                          {event.type === 'payIn' ? 'in' : 'out'}
+                          {event.type === 'payIn'
+                            ? 'in'
+                            : event.type === 'noSale'
+                              ? 'no-sale'
+                              : 'out'}
                         </span>
                         {event.note || '—'}
                         <span className="text-base-content/40 ml-2 text-xs">
@@ -6961,8 +7060,9 @@ const activeTicketCount = data.orders.reduce(
                         </span>
                       </span>
                       <span className="font-mono">
-                        {event.type === 'payIn' ? '+' : '−'}
-                        {formatVnd(event.amount)}
+                        {event.type === 'noSale'
+                          ? '—'
+                          : `${event.type === 'payIn' ? '+' : '−'}${formatVnd(event.amount)}`}
                       </span>
                     </div>
                   ))}
@@ -8170,6 +8270,14 @@ const activeTicketCount = data.orders.reduce(
                           </span>
                         </div>
                       ) : null}
+                      {metrics.noSaleCount > 0 ? (
+                        <div className="flex justify-between">
+                          <span className="text-error">No-sale drawer opens</span>
+                          <span className="font-mono font-bold">
+                            {metrics.noSaleCount}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between">
                         <span>Average ticket</span>
                         <span className="font-mono">
@@ -8519,6 +8627,21 @@ const activeTicketCount = data.orders.reduce(
                   onChange={(event) => setCustomHeld(event.target.checked)}
                 />
                 Hold — fire this course later
+              </label>
+              <label className="mt-3 flex items-center gap-2 text-sm">
+                <span className="text-xs font-bold">Course</span>
+                <select
+                  className="select select-bordered select-xs"
+                  aria-label="Course number"
+                  value={customCourse}
+                  onChange={(event) => setCustomCourse(event.target.value)}>
+                  <option value="">—</option>
+                  {[1, 2, 3, 4, 5].map((course) => (
+                    <option key={course} value={course}>
+                      {course}
+                    </option>
+                  ))}
+                </select>
               </label>
               <button
                 className="btn btn-primary mt-5"

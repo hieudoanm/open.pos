@@ -93,9 +93,10 @@ export interface PosState {
     quantity: number,
     modifierIds?: string[],
     note?: string,
-    held?: boolean
+    held?: boolean,
+    course?: number
   ) => void;
-  fireHeldLines: (orderId: string) => void;
+  fireHeldLines: (orderId: string, course?: number) => void;
   updateLineQuantity: (
     orderId: string,
     lineId: string,
@@ -244,7 +245,7 @@ export interface PosState {
   cancelPurchaseOrder: (purchaseOrderId: string) => void;
   recordCashEvent: (input: {
     shiftId: string;
-    type: 'payIn' | 'payOut';
+    type: 'payIn' | 'payOut' | 'noSale';
     amount: number;
     note: string;
   }) => void;
@@ -505,8 +506,12 @@ export function usePos(): PosState {
       quantity: number,
       modifierIds: string[] = [],
       note = '',
-      held = false
+      held = false,
+      course?: number
     ) => {
+      if (course !== undefined && (!Number.isInteger(course) || course < 1 || course > 5)) {
+        throw new Error('Course must be between 1 and 5.');
+      }
       const order = requireActiveOrder(data, orderId);
       const item = data.menuItems.find(
         (candidate) => candidate.id === menuItemId
@@ -531,6 +536,7 @@ export function usePos(): PosState {
         note,
         status: 'queued' as const,
         held: held || undefined,
+        course,
       };
       setData((current) => ({
         ...current,
@@ -598,12 +604,24 @@ export function usePos(): PosState {
   );
 
   const fireHeldLines = useCallback(
-    (orderId: string) => {
+    (orderId: string, course?: number) => {
       const order = requireActiveOrder(data, orderId);
       if (
-        !order.lines.some((line) => line.status === 'queued' && line.held)
+        !order.lines.some(
+          (line) =>
+            line.status === 'queued' &&
+            line.held &&
+            (course === undefined || line.course === course)
+        )
       ) {
-        throw new Error('There are no held items to fire.');
+        throw new Error(
+          course === undefined
+            ? 'There are no held items to fire.'
+            : `No held items in course ${course}.`
+        );
+      }
+      if (course !== undefined && (!Number.isInteger(course) || course < 1 || course > 5)) {
+        throw new Error('Course must be between 1 and 5.');
       }
       const errors = validateOrder(order, data.menuItems);
       if (errors.length > 0) throw new Error(errors.join(' '));
@@ -615,7 +633,9 @@ export function usePos(): PosState {
             const moved = {
               ...candidate,
               lines: candidate.lines.map((line) =>
-                line.status === 'queued' && line.held
+                line.status === 'queued' &&
+                line.held &&
+                (course === undefined || line.course === course)
                   ? {
                       ...line,
                       held: undefined,
@@ -2239,7 +2259,7 @@ export function usePos(): PosState {
   const recordCashEvent = useCallback(
     (input: {
       shiftId: string;
-      type: 'payIn' | 'payOut';
+      type: 'payIn' | 'payOut' | 'noSale';
       amount: number;
       note: string;
     }) => {
@@ -2248,14 +2268,18 @@ export function usePos(): PosState {
       if (shift.status !== 'open') {
         throw new Error('Cash events can only be recorded on an open shift.');
       }
-      if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      if (input.type === 'noSale') {
+        if (!input.note.trim()) {
+          throw new Error('A reason is required for no-sale drawer opens.');
+        }
+      } else if (!Number.isFinite(input.amount) || input.amount <= 0) {
         throw new Error('Amount must be positive.');
       }
       const event: CashEvent = {
         id: makeId('cash'),
         shiftId: input.shiftId,
         type: input.type,
-        amount: Math.round(input.amount),
+        amount: input.type === 'noSale' ? 0 : Math.round(input.amount),
         note: input.note.trim(),
         createdAt: new Date().toISOString(),
       };

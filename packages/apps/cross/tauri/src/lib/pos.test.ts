@@ -75,6 +75,7 @@ import {
   dayDigest,
   laborEfficiency,
   prepList,
+  vatSummary,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2660,5 +2661,80 @@ describe('prepList', () => {
     const data = createSeedWorkspace();
     data.orders = [];
     expect(prepList(data, new Date())).toHaveLength(0);
+  });
+});
+
+describe('vatSummary', () => {
+  it('breaks down VAT per rate with discount allocation', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        discountAmount: 0,
+        serviceChargeRate: 0,
+        lines: [
+          {
+            ...base.lines[0],
+            quantity: 1,
+            unitPrice: 100000,
+            vatRate: 0.1,
+            modifiers: [],
+            discountAmount: 0,
+          },
+          {
+            ...base.lines[0],
+            id: 'l2',
+            quantity: 1,
+            unitPrice: 50000,
+            vatRate: 0.05,
+            modifiers: [],
+            discountAmount: 0,
+          },
+        ],
+      },
+    ];
+    const rows = vatSummary(data.orders);
+    const ten = rows.find((row) => row.vatRate === 0.1)!;
+    expect(ten.taxableSales).toBeCloseTo(100000);
+    expect(ten.vatCollected).toBe(10000);
+    const five = rows.find((row) => row.vatRate === 0.05)!;
+    expect(five.vatCollected).toBe(2500);
+  });
+
+  it('applies order-level discounts proportionally to taxable sales', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        discountAmount: 15000,
+        serviceChargeRate: 0,
+        lines: [
+          {
+            ...base.lines[0],
+            quantity: 1,
+            unitPrice: 100000,
+            vatRate: 0.1,
+            modifiers: [],
+            discountAmount: 0,
+          },
+          {
+            ...base.lines[0],
+            id: 'l2',
+            quantity: 1,
+            unitPrice: 50000,
+            vatRate: 0.1,
+            modifiers: [],
+            discountAmount: 0,
+          },
+        ],
+      },
+    ];
+    const rows = vatSummary(data.orders);
+    const ten = rows.find((row) => row.vatRate === 0.1)!;
+    // netTotal 150k; line1 net 100k -> discounted 90k; line2 -> 45k; total taxable 135k
+    expect(ten.taxableSales).toBeCloseTo(135000);
+    expect(ten.vatCollected).toBe(9000 + 4500);
   });
 });

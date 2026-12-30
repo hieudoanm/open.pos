@@ -423,6 +423,7 @@ export function shiftMetrics(
   const payOuts = events
     .filter((event) => event.type === 'payOut')
     .reduce((sum, event) => sum + event.amount, 0);
+  const noSaleCount = events.filter((event) => event.type === 'noSale').length;
   const refunds = completed.reduce(
     (sum, order) =>
       sum + (order.refunds ?? []).reduce((acc, refund) => acc + refund.amount, 0),
@@ -446,6 +447,7 @@ export function shiftMetrics(
     grossSales,
     netSales,
     refunds,
+    noSaleCount,
     payIns,
     payOuts,
     tipsTotal,
@@ -2557,4 +2559,42 @@ export function prepList(
       };
     })
     .sort((a, b) => b.averageDailyUsage - a.averageDailyUsage);
+}
+
+export interface VatSummaryRow {
+  vatRate: number;
+  taxableSales: number;
+  vatCollected: number;
+  units: number;
+}
+
+/** VAT breakdown by rate across completed orders — the accounting summary. */
+export function vatSummary(orders: Order[]): VatSummaryRow[] {
+  const rows = new Map<number, VatSummaryRow>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    const totals = calculateOrderTotals(order);
+    const orderLevelDiscount = order.discountAmount + totals.promotionDiscount;
+    const activeLines = order.lines.filter(
+      (line) => line.status !== 'cancelled'
+    );
+    const netAfterLine = activeLines.map(
+      (line) => calculateLineAmount(line) - lineDiscount(line)
+    );
+    const netTotal = netAfterLine.reduce((sum, net) => sum + net, 0);
+    activeLines.forEach((line, index) => {
+      const net = netAfterLine[index];
+      const discounted =
+        netTotal === 0 ? net : net - (orderLevelDiscount * net) / netTotal;
+      const rate = line.vatRate;
+      const row =
+        rows.get(rate) ??
+        ({ vatRate: rate, taxableSales: 0, vatCollected: 0, units: 0 } as VatSummaryRow);
+      row.taxableSales += discounted;
+      row.vatCollected += Math.round(discounted * rate);
+      row.units += line.quantity;
+      rows.set(rate, row);
+    });
+  }
+  return [...rows.values()].sort((a, b) => b.vatRate - a.vatRate);
 }

@@ -128,3 +128,6 @@
 91. ~~prep list generator~~ (done: same-weekday average ingredient usage over trailing 4 weeks with on-hand shortfall flags)
 92. ~~sales per labor hour~~ (done: staffing efficiency report joining time-clock hours with attributed net sales)
 93. ~~rush tickets~~ (done: per-check rush toggle surfaced as red RUSH badges on kitchen line cards)
+94. ~~vat summary~~ (done: per-rate taxable sales and VAT collected with exact order-level discount allocation)
+95. ~~course firing~~ (done: course numbers 1–5 on lines, per-course fire buttons, course badges in register and kitchen)
+96. ~~no-sale drawer audit~~ (done: reason-required no-sale cash events, counted in shift metrics and surfaced in Z-reports)

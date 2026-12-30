@@ -2856,3 +2856,101 @@ describe('rush tickets', () => {
     ).toThrow();
   });
 });
+
+describe('course firing', () => {
+  it('adds lines with course assignments and fires by course', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30'], '', true, 1);
+      result.current.addLine(orderId, 'menu-espresso', 1, ['size-s'], '', true, 2);
+    });
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(order.lines[0].course).toBe(1);
+    expect(order.lines[1].course).toBe(2);
+
+    // fire only course 1
+    act(() => result.current.fireHeldLines(orderId, 1));
+    const fired = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(fired.lines[0].status).toBe('sent');
+    expect(fired.lines[0].held).toBeUndefined();
+    expect(fired.lines[1].status).toBe('queued');
+    expect(fired.lines[1].held).toBe(true);
+
+    // firing course 1 again throws
+    expect(() =>
+      act(() => {
+        result.current.fireHeldLines(orderId, 1);
+      })
+    ).toThrow(/course 1/);
+
+    // fire remaining
+    act(() => result.current.fireHeldLines(orderId));
+    expect(
+      result.current.data.orders.find((candidate) => candidate.id === orderId)!
+        .lines[1].status
+    ).toBe('sent');
+  });
+
+  it('rejects out-of-range courses', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    expect(() =>
+      act(() => {
+        result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30'], '', false, 6);
+      })
+    ).toThrow(/between 1 and 5/);
+  });
+});
+
+describe('no-sale drawer events', () => {
+  it('records no-sale opens with a required reason', async () => {
+    const { result } = await setup();
+    const shiftId = result.current.data.shifts.find((shift) => shift.status === 'open')!.id;
+    act(() => {
+      result.current.recordCashEvent({
+        shiftId,
+        type: 'noSale',
+        amount: 0,
+        note: 'Change for customer',
+      });
+    });
+    const event = result.current.data.cashEvents?.find(
+      (candidate) => candidate.type === 'noSale'
+    );
+    expect(event).toBeDefined();
+    expect(event?.amount).toBe(0);
+    expect(event?.note).toBe('Change for customer');
+  });
+
+  it('rejects no-sale opens without a reason', async () => {
+    const { result } = await setup();
+    const shiftId = result.current.data.shifts.find((shift) => shift.status === 'open')!.id;
+    expect(() =>
+      act(() => {
+        result.current.recordCashEvent({
+          shiftId,
+          type: 'noSale',
+          amount: 0,
+          note: '',
+        });
+      })
+    ).toThrow(/reason is required/);
+  });
+});

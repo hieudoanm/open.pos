@@ -100,6 +100,7 @@ export interface OrderLine {
   sentAt?: string;
   readyAt?: string;
   held?: boolean;
+  course?: number;
   discountAmount?: number;
   cancelReason?: string;
 }
@@ -320,7 +321,7 @@ export interface WaitlistEntry {
 export interface CashEvent {
   id: string;
   shiftId: string;
-  type: 'payIn' | 'payOut';
+  type: 'payIn' | 'payOut' | 'noSale';
   amount: number;
   note: string;
   createdAt: string;
