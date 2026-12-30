@@ -78,6 +78,7 @@ import {
   reservationLeadTimes,
   salesByWeekday,
   feedbackSummary,
+  repeatRevenueReport,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -4229,6 +4230,18 @@ const activeTicketCount = data.orders.reduce(
                                 c{line.course}
                               </span>
                             ) : null}
+                            {(
+                              data.menuItems.find(
+                                (item) => item.id === line.menuItemId
+                              )?.allergens ?? []
+                            ).map((allergen) => (
+                              <span
+                                key={allergen}
+                                className="badge badge-error badge-xs ml-1 uppercase"
+                              >
+                                {allergen}
+                              </span>
+                            ))}
                           </p>
                           <p className="text-base-content/50 font-mono text-xs">
                             {order.number} · {formatTime(order.openedAt)}
@@ -7371,6 +7384,56 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">First-time vs repeat</h2>
+            {(() => {
+              const report = repeatRevenueReport(data.orders);
+              if (
+                report.firstTime.orders + report.repeat.orders === 0
+              ) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No customer-attributed completed orders yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    <span className="font-mono font-black">
+                      {report.repeatShare}%
+                    </span>{' '}
+                    of attributed revenue comes from returning guests
+                  </p>
+                  <div className="mt-2 space-y-1 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-base-content/60">Repeat</span>
+                      <span className="font-mono">
+                        {formatVnd(report.repeat.revenue)} ·{' '}
+                        {report.repeat.orders} checks
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-base-content/60">First-time</span>
+                      <span className="font-mono">
+                        {formatVnd(report.firstTime.revenue)} ·{' '}
+                        {report.firstTime.orders} checks
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-base-content/60">
+                        Unattributed
+                      </span>
+                      <span className="text-base-content/40 font-mono text-xs">
+                        {formatVnd(report.unattributed.revenue)} ·{' '}
+                        {report.unattributed.orders}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Sales by weekday</h2>
             {(() => {
               const rows = salesByWeekday(data.orders, new Date());
@@ -8775,6 +8838,57 @@ const activeTicketCount = data.orders.reduce(
           </Card>
           <Card>
             <h2 className="text-lg font-black">Close shift</h2>
+            {(() => {
+              if (!currentShift) return null;
+              const warnings: string[] = [];
+              const openChecks = data.orders.filter(
+                (order) =>
+                  order.status !== 'completed' && order.status !== 'cancelled'
+              ).length;
+              if (openChecks > 0) {
+                warnings.push(
+                  `${openChecks} check(s) still open — close or cancel them first`
+                );
+              }
+              const clockedIn = (data.timeClock ?? []).filter(
+                (entry) => !entry.clockOutAt
+              ).length;
+              if (clockedIn > 0) {
+                warnings.push(`${clockedIn} staff still clocked in`);
+              }
+              const exposure = data.customers.reduce((sum, customer) => {
+                const balance = customerTabBalance(
+                  data.orders,
+                  data.tabSettlements ?? [],
+                  customer.id
+                );
+                return sum + (balance > 0 ? balance : 0);
+              }, 0);
+              if (exposure > 0) {
+                warnings.push(
+                  `${formatVnd(exposure)} outstanding on house accounts`
+                );
+              }
+              if (warnings.length === 0) {
+                return (
+                  <p className="text-success mt-2 text-xs font-bold">
+                    ✓ Nothing outstanding — safe to close
+                  </p>
+                );
+              }
+              return (
+                <ul className="mt-2 space-y-0.5">
+                  {warnings.map((warning) => (
+                    <li
+                      key={warning}
+                      className="text-warning text-xs font-bold"
+                    >
+                      ⚠ {warning}
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
             <form
               className="mt-4 grid gap-3 sm:grid-cols-3"
               onSubmit={(event) => {
@@ -9930,6 +10044,18 @@ const activeTicketCount = data.orders.reduce(
                                     {line.note ? ` · ${line.note}` : ''}
                                   </p>
                                 ) : null}
+                                {(() => {
+                                  const allergens =
+                                    data.menuItems.find(
+                                      (item) => item.id === line.menuItemId
+                                    )?.allergens ?? [];
+                                  if (allergens.length === 0) return null;
+                                  return (
+                                    <p className="text-error text-xs font-black uppercase">
+                                      ⚠ {allergens.join(' · ')}
+                                    </p>
+                                  );
+                                })()}
                               </div>
                             ))}
                           </div>

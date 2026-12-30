@@ -13,6 +13,7 @@ import {
   reservationLeadTimes,
   salesByWeekday,
   feedbackSummary,
+  repeatRevenueReport,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3615,5 +3616,45 @@ describe('feedbackSummary', () => {
     expect(summary.averageRating).toBe(3.5);
     expect(summary.distribution.find((row) => row.rating === 4)?.count).toBe(2);
     expect(summary.distribution.find((row) => row.rating === 3)?.count).toBe(0);
+  });
+});
+
+describe('repeatRevenueReport', () => {
+  const makeOrder = (
+    customerId: string | undefined,
+    closedAt: string,
+    price: number
+  ) =>
+    ({
+      status: 'completed',
+      closedAt,
+      customerId,
+      serviceChargeRate: 0,
+      discountAmount: 0,
+      payments: [],
+      lines: [
+        {
+          quantity: 1,
+          unitPrice: price,
+          vatRate: 0,
+          modifiers: [],
+          status: 'served',
+        },
+      ],
+    }) as never;
+
+  it('classifies the earliest order per customer as first-time', () => {
+    const report = repeatRevenueReport([
+      makeOrder('cust-a', '2026-02-01T12:00:00', 100000),
+      makeOrder('cust-a', '2026-02-02T12:00:00', 80000),
+      makeOrder('cust-b', '2026-02-02T13:00:00', 50000),
+      makeOrder(undefined, '2026-02-02T14:00:00', 30000),
+    ]);
+    expect(report.firstTime.revenue).toBe(150000);
+    expect(report.firstTime.orders).toBe(2);
+    expect(report.repeat.revenue).toBe(80000);
+    expect(report.repeat.orders).toBe(1);
+    expect(report.unattributed.revenue).toBe(30000);
+    expect(report.repeatShare).toBe(35);
   });
 });

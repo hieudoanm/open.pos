@@ -3528,3 +3528,43 @@ export function feedbackSummary(orders: Order[]): {
     distribution,
   };
 }
+
+export function repeatRevenueReport(orders: Order[]): {
+  firstTime: { revenue: number; orders: number };
+  repeat: { revenue: number; orders: number };
+  unattributed: { revenue: number; orders: number };
+  repeatShare: number;
+} {
+  const completed = orders
+    .filter((order) => order.status === 'completed' && order.closedAt)
+    .slice()
+    .sort((a, b) => (a.closedAt ?? '').localeCompare(b.closedAt ?? ''));
+  const seen = new Set<string>();
+  const bucket = { revenue: 0, orders: 0 };
+  const firstTime = { ...bucket };
+  const repeat = { ...bucket };
+  const unattributed = { ...bucket };
+  for (const order of completed) {
+    const revenue = calculateOrderTotals(order).total;
+    if (!order.customerId) {
+      unattributed.revenue += revenue;
+      unattributed.orders += 1;
+      continue;
+    }
+    if (seen.has(order.customerId)) {
+      repeat.revenue += revenue;
+      repeat.orders += 1;
+    } else {
+      firstTime.revenue += revenue;
+      firstTime.orders += 1;
+      seen.add(order.customerId);
+    }
+  }
+  const attributed = firstTime.revenue + repeat.revenue;
+  return {
+    firstTime,
+    repeat,
+    unattributed,
+    repeatShare: attributed ? Math.round((repeat.revenue / attributed) * 100) : 0,
+  };
+}

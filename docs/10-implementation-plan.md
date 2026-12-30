@@ -176,3 +176,6 @@
 139. ~~sales by weekday~~ (done: average net sales and order counts per weekday over the trailing 8 weeks with bar visualization)
 140. ~~guest feedback~~ (done: 1-5 star ratings with comments on completed checks, captured from order history with distribution analytics)
 141. ~~packaging fees~~ (done: validated per-check packaging fee for takeaway/delivery, folded into totals and itemized in the payment panel)
+142. ~~kitchen allergen alerts~~ (done: item allergens surface as red badges on kitchen display line cards and uppercase warning lines on printed kitchen tickets)
+143. ~~close-shift guardrails~~ (done: pre-close warnings for open checks, clocked-in staff and outstanding house-account balances)
+144. ~~first-time vs repeat revenue~~ (done: revenue classification by earliest customer order with repeat-share percentage)
