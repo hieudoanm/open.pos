@@ -155,3 +155,6 @@
 118. ~~customer credit limits~~ (done: per-customer credit caps enforced when charging to house accounts, inline editing on customer cards)
 119. ~~allergen tags~~ (done: validated lowercase allergen labels per item, editable in the menu table, badged in the item customizer)
 120. ~~aggregator menu sync export~~ (done: downloadable JSON payload with categories, channel pricing, allergens and modifier groups)
+121. ~~staff meals~~ (done: per-check staff meal flag with exposure reporting)
+122. ~~punch correction~~ (done: time-clock entry editing with temporal validation — ordering, 18-hour span cap)
+123. ~~revenue by area~~ (done: dining-area revenue distribution with per-area bars)

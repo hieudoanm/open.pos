@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  staffMealReport,
+  revenueByArea,
   buildMenuSyncPayload,
   waitlistQuoteAccuracy,
   supplierPriceComparison,
@@ -3118,5 +3120,44 @@ describe('buildMenuSyncPayload', () => {
     for (const item of allItems) {
       expect(Number.isInteger(item.price)).toBe(true);
     }
+  });
+});
+
+describe('staffMealReport', () => {
+  it('aggregates completed staff-meal orders only', () => {
+    const meal = { ...completed, id: 'sm1', staffMeal: true };
+    const activeMeal = { ...active, id: 'sm2', staffMeal: true };
+    const normal = { ...completed, id: 'sm3' };
+    const report = staffMealReport([meal, activeMeal, normal]);
+    expect(report.orderCount).toBe(1);
+    expect(report.totalValue).toBe(calculateOrderTotals(meal).total);
+    expect(report.byStaff).toHaveLength(1);
+  });
+
+  it('returns zeros when no staff meals exist', () => {
+    const report = staffMealReport([completed]);
+    expect(report.orderCount).toBe(0);
+    expect(report.totalValue).toBe(0);
+  });
+});
+
+describe('revenueByArea', () => {
+  it('groups completed table orders by dining area', () => {
+    const tables = [
+      { id: 'table-a1', area: 'Patio' },
+      { id: 'table-b2', area: 'Indoor' },
+    ];
+    const orders: Order[] = [
+      { ...completed, id: 'ra1', tableId: 'table-a1' },
+      { ...completed, id: 'ra2', tableId: 'table-a1' },
+      { ...completed, id: 'ra3', tableId: 'table-b2' },
+      { ...completed, id: 'ra4', tableId: undefined },
+    ];
+    const rows = revenueByArea(orders, tables);
+    expect(rows).toHaveLength(2);
+    const patio = rows.find((row) => row.area === 'Patio')!;
+    expect(patio.orders).toBe(2);
+    expect(patio.revenue).toBeCloseTo(calculateOrderTotals(completed).total * 2);
+    expect(rows[0].area).toBe('Patio');
   });
 });

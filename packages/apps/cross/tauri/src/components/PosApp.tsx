@@ -65,6 +65,8 @@ import {
   waitlistQuoteAccuracy,
   supplierPriceComparison,
   buildMenuSyncPayload,
+  staffMealReport,
+  revenueByArea,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -1418,6 +1420,23 @@ const activeTicketCount = data.orders.reduce(
                     )
                   }>
                   {selectedOrder.rush ? 'RUSH' : 'Rush'}
+                </button>
+                <button
+                  type="button"
+                  className={cx(
+                    'btn btn-xs',
+                    selectedOrder.staffMeal ? 'btn-info' : 'btn-ghost'
+                  )}
+                  aria-label="Toggle staff meal"
+                  onClick={() =>
+                    run(
+                      () => pos.toggleStaffMeal(selectedOrder.id),
+                      selectedOrder.staffMeal
+                        ? 'Staff meal flag cleared.'
+                        : 'Marked as staff meal.'
+                    )
+                  }>
+                  {selectedOrder.staffMeal ? 'STAFF MEAL' : 'Staff meal'}
                 </button>
               </div>
             ) : null}
@@ -7214,6 +7233,71 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
+            <h2 className="text-lg font-black">Staff meals</h2>
+            {(() => {
+              const report = staffMealReport(data.orders);
+              if (report.orderCount === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No staff meals recorded — flag them from the check header.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    <span className="font-mono font-black">
+                      {formatVnd(report.totalValue)}
+                    </span>{' '}
+                    across {report.orderCount}{' '}
+                    {report.orderCount === 1 ? 'meal' : 'meals'}
+                  </p>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Revenue by area</h2>
+            {(() => {
+              const rows = revenueByArea(data.orders, data.tables);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No table-assigned dine-in sales yet.
+                  </p>
+                );
+              }
+              const total = rows.reduce((sum, row) => sum + row.revenue, 0);
+              return (
+                <div className="mt-3 space-y-1">
+                  {rows.map((row) => (
+                    <div key={row.area} className="text-sm">
+                      <div className="flex items-center justify-between">
+                        <span>
+                          {row.area}{' '}
+                          <span className="text-base-content/40">
+                            · {row.orders} checks
+                          </span>
+                        </span>
+                        <span className="font-mono font-bold">
+                          {formatVnd(row.revenue)}
+                        </span>
+                      </div>
+                      <div className="bg-base-200 mt-1 h-1.5 rounded-full">
+                        <div
+                          className="bg-neutral h-1.5 rounded-full"
+                          style={{
+                            width: `${Math.max(2, Math.round((row.revenue / total) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
             <h2 className="text-lg font-black">Supplier price comparison</h2>
             {(() => {
               const rows = supplierPriceComparison(
@@ -8558,6 +8642,71 @@ const activeTicketCount = data.orders.reduce(
                 </div>
               );
             })}
+          </div>
+        </Card>
+        <Card>
+          <h2 className="text-lg font-black">Punch correction</h2>
+          <p className="text-base-content/55 mt-1 text-sm">
+            Fix missed or wrong clock punches — edits are immediate, so
+            correct them with the staff member present.
+          </p>
+          <div className="mt-3 space-y-2">
+            {[...(data.timeClock ?? [])]
+              .sort((a, b) => b.clockInAt.localeCompare(a.clockInAt))
+              .slice(0, 6)
+              .map((entry) => {
+                const member = (data.staff ?? []).find(
+                  (candidate) => candidate.id === entry.staffId
+                );
+                return (
+                  <form
+                    key={entry.id}
+                    className="border-base-300 flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5 text-xs"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const form = new FormData(event.currentTarget);
+                      const clockIn = String(form.get('clockIn') ?? '');
+                      const clockOut = String(form.get('clockOut') ?? '');
+                      run(
+                        () =>
+                          pos.correctTimePunch(
+                            entry.id,
+                            new Date(clockIn).toISOString(),
+                            clockOut ? new Date(clockOut).toISOString() : undefined
+                          ),
+                        'Punch corrected.'
+                      );
+                    }}>
+                    <span className="w-24 font-bold">
+                      {member?.name ?? 'Unknown'}
+                    </span>
+                    <input
+                      className="input input-bordered input-xs font-mono"
+                      type="datetime-local"
+                      name="clockIn"
+                      aria-label="Punch clock-in"
+                      defaultValue={entry.clockInAt.slice(0, 16)}
+                      required
+                    />
+                    <span>→</span>
+                    <input
+                      className="input input-bordered input-xs font-mono"
+                      type="datetime-local"
+                      name="clockOut"
+                      aria-label="Punch clock-out"
+                      defaultValue={entry.clockOutAt?.slice(0, 16) ?? ''}
+                    />
+                    <button className="btn btn-ghost btn-xs" type="submit">
+                      Save
+                    </button>
+                  </form>
+                );
+              })}
+            {(data.timeClock ?? []).length === 0 ? (
+              <p className="text-base-content/40 text-sm">
+                No punches recorded yet.
+              </p>
+            ) : null}
           </div>
         </Card>
         <Card>

@@ -140,6 +140,7 @@ export interface Order {
   discountAmount: number;
   serviceChargeRate: number;
   rush?: boolean;
+  staffMeal?: boolean;
   guestCount?: number;
   note?: string;
   deliveryZoneId?: string;

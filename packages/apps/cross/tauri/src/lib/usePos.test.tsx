@@ -3589,3 +3589,71 @@ describe('allergen tags', () => {
     ).toThrow(/at most 8/);
   });
 });
+
+describe('staff meals', () => {
+  it('toggles the staff meal flag on active orders', () => {
+    const { result } = renderHook(() => usePos());
+    act(() => {
+      result.current.createOrder({ channel: 'takeaway' });
+    });
+    const orderId = result.current.data.orders[0].id;
+    act(() => {
+      result.current.toggleStaffMeal(orderId);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)!
+        .staffMeal
+    ).toBe(true);
+    act(() => {
+      result.current.toggleStaffMeal(orderId);
+    });
+    expect(
+      result.current.data.orders.find((order) => order.id === orderId)!
+        .staffMeal
+    ).toBe(false);
+  });
+});
+
+describe('punch correction', () => {
+  it('corrects punch times with validation', () => {
+    const { result } = renderHook(() => usePos());
+    const member = result.current.data.staff?.[0];
+    if (!member) return;
+    act(() => {
+      result.current.clockIn(member.id);
+    });
+    const entry = (result.current.data.timeClock ?? []).find(
+      (candidate) => candidate.staffId === member.id && !candidate.clockOutAt
+    )!;
+    act(() => {
+      result.current.correctTimePunch(
+        entry.id,
+        '2025-01-01T08:00:00.000Z',
+        '2025-01-01T16:00:00.000Z'
+      );
+    });
+    const corrected = (result.current.data.timeClock ?? []).find(
+      (candidate) => candidate.id === entry.id
+    )!;
+    expect(corrected.clockInAt).toBe('2025-01-01T08:00:00.000Z');
+    expect(corrected.clockOutAt).toBe('2025-01-01T16:00:00.000Z');
+    expect(() =>
+      act(() => {
+        result.current.correctTimePunch(
+          entry.id,
+          '2025-01-01T16:00:00.000Z',
+          '2025-01-01T08:00:00.000Z'
+        );
+      })
+    ).toThrow(/after clock-in/);
+    expect(() =>
+      act(() => {
+        result.current.correctTimePunch(
+          entry.id,
+          '2025-01-01T08:00:00.000Z',
+          '2025-01-03T08:00:00.000Z'
+        );
+      })
+    ).toThrow(/18 hours/);
+  });
+});

@@ -113,6 +113,12 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  toggleStaffMeal: (orderId: string) => void;
+  correctTimePunch: (
+    entryId: string,
+    clockInAt: string,
+    clockOutAt?: string
+  ) => void;
   updateCustomer: (
     customerId: string,
     patch: Partial<Pick<Customer, 'name' | 'phone' | 'note' | 'creditLimit'>>
@@ -857,6 +863,59 @@ export function usePos(): PosState {
       }));
     },
     [data]
+  );
+
+  const toggleStaffMeal = useCallback(
+    (orderId: string) => {
+      requireActiveOrder(data, orderId);
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, staffMeal: !candidate.staffMeal }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const correctTimePunch = useCallback(
+    (entryId: string, clockInAt: string, clockOutAt?: string) => {
+      const entry = (data.timeClock ?? []).find(
+        (candidate) => candidate.id === entryId
+      );
+      if (!entry) throw new Error('Time-clock entry not found.');
+      const inTime = new Date(clockInAt).getTime();
+      if (!Number.isFinite(inTime)) throw new Error('Clock-in time is invalid.');
+      if (clockOutAt) {
+        const outTime = new Date(clockOutAt).getTime();
+        if (!Number.isFinite(outTime)) {
+          throw new Error('Clock-out time is invalid.');
+        }
+        if (outTime <= inTime) {
+          throw new Error('Clock-out must be after clock-in.');
+        }
+        if (outTime - inTime > 18 * 60 * 60 * 1000) {
+          throw new Error('A single punch cannot span more than 18 hours.');
+        }
+      }
+      setData((current) => ({
+        ...current,
+        timeClock: (current.timeClock ?? []).map((candidate) =>
+          candidate.id === entryId
+            ? {
+                ...candidate,
+                clockInAt: new Date(clockInAt).toISOString(),
+                clockOutAt: clockOutAt
+                  ? new Date(clockOutAt).toISOString()
+                  : undefined,
+              }
+            : candidate
+        ),
+      }));
+    },
+    [data.timeClock]
   );
 
   const updateCustomer = useCallback(
@@ -3640,6 +3699,8 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    toggleStaffMeal,
+    correctTimePunch,
     updateCustomer,
     cloneMenuItem,
     upsertProductionRecipe,

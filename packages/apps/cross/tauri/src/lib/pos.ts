@@ -3032,3 +3032,52 @@ export function buildMenuSyncPayload(
     })),
   };
 }
+
+/** Staff meal exposure: value of orders flagged as staff meals. */
+export function staffMealReport(orders: Order[]): {
+  orderCount: number;
+  totalValue: number;
+  byStaff: { staffId: string; name: string; count: number; value: number }[];
+} {
+  const meals = orders.filter(
+    (order) => order.staffMeal && order.status === 'completed'
+  );
+  const byStaff = new Map<string, { count: number; value: number }>();
+  let totalValue = 0;
+  for (const order of meals) {
+    const value = calculateOrderTotals(order).total;
+    totalValue += value;
+    const key = order.staffId ?? 'unattributed';
+    const bucket = byStaff.get(key) ?? { count: 0, value: 0 };
+    bucket.count += 1;
+    bucket.value += value;
+    byStaff.set(key, bucket);
+  }
+  return {
+    orderCount: meals.length,
+    totalValue,
+    byStaff: [...byStaff.entries()]
+      .map(([staffId, bucket]) => ({ staffId, name: staffId, ...bucket }))
+      .sort((a, b) => b.value - a.value),
+  };
+}
+
+/** Revenue by dining area — table-assigned dine-in sales grouped by area. */
+export function revenueByArea(
+  orders: Order[],
+  tables: { id: string; area: string }[]
+): { area: string; orders: number; revenue: number }[] {
+  const areas = new Map<string, { orders: number; revenue: number }>();
+  const tableArea = new Map(tables.map((table) => [table.id, table.area]));
+  for (const order of orders) {
+    if (order.status !== 'completed' || !order.tableId) continue;
+    const area = tableArea.get(order.tableId) ?? 'Unassigned';
+    const bucket = areas.get(area) ?? { orders: 0, revenue: 0 };
+    bucket.orders += 1;
+    bucket.revenue += calculateOrderTotals(order).total;
+    areas.set(area, bucket);
+  }
+  return [...areas.entries()]
+    .map(([area, bucket]) => ({ area, ...bucket }))
+    .sort((a, b) => b.revenue - a.revenue);
+}
