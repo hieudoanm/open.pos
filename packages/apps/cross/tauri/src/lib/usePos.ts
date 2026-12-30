@@ -113,6 +113,7 @@ export interface PosState {
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
+  cloneMenuItem: (itemId: string) => string;
   upsertProductionRecipe: (
     input: Omit<ProductionRecipe, 'id'> & { id?: string }
   ) => void;
@@ -839,6 +840,33 @@ export function usePos(): PosState {
       }));
     },
     [data]
+  );
+
+  const cloneMenuItem = useCallback(
+    (itemId: string) => {
+      const source = data.menuItems.find((item) => item.id === itemId);
+      if (!source) throw new Error('Menu item not found.');
+      const clone = {
+        ...source,
+        id: makeId('menu'),
+        name: `${source.name} (copy)`,
+        sku: `${source.sku}-COPY`,
+        soldOut: false,
+      };
+      if (
+        data.menuItems.some(
+          (item) => item.sku.toUpperCase() === clone.sku.toUpperCase()
+        )
+      ) {
+        throw new Error(`${clone.sku} already exists — rename it first.`);
+      }
+      setData((current) => ({
+        ...current,
+        menuItems: [...current.menuItems, clone],
+      }));
+      return clone.id;
+    },
+    [data.menuItems]
   );
 
   const upsertProductionRecipe = useCallback(
@@ -3537,6 +3565,7 @@ export function usePos(): PosState {
     closeOrder,
     addPayment,
     addTip,
+    cloneMenuItem,
     upsertProductionRecipe,
     removeProductionRecipe,
     produceBatch,

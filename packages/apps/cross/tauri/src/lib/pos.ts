@@ -2829,3 +2829,120 @@ export function voidsByReason(
     .map(([reason, bucket]) => ({ reason, ...bucket }))
     .sort((a, b) => b.value - a.value);
 }
+
+/** Waitlist quote accuracy: actual wait (addedAt → seatedAt) vs quoted minutes. */
+export function waitlistQuoteAccuracy(entries: {
+  quotedMinutes?: number;
+  status: string;
+  addedAt: string;
+  seatedAt?: string;
+}[]): {
+  seatedWithQuotes: number;
+  averageActualMinutes: number;
+  averageQuotedMinutes: number;
+  averageOverrun: number;
+  withinQuotePercent: number;
+} {
+  let count = 0;
+  let actualSum = 0;
+  let quotedSum = 0;
+  let within = 0;
+  for (const entry of entries) {
+    if (entry.status !== 'seated' || !entry.seatedAt) continue;
+    if (entry.quotedMinutes === undefined) continue;
+    const actual = Math.max(
+      0,
+      Math.round(
+        (new Date(entry.seatedAt).getTime() - new Date(entry.addedAt).getTime()) /
+          60000
+      )
+    );
+    count += 1;
+    actualSum += actual;
+    quotedSum += entry.quotedMinutes;
+    if (actual <= entry.quotedMinutes) within += 1;
+  }
+  return {
+    seatedWithQuotes: count,
+    averageActualMinutes: count > 0 ? actualSum / count : 0,
+    averageQuotedMinutes: count > 0 ? quotedSum / count : 0,
+    averageOverrun: count > 0 ? (actualSum - quotedSum) / count : 0,
+    withinQuotePercent: count > 0 ? Math.round((within / count) * 100) : 0,
+  };
+}
+
+/** Last purchase price per supplier for ingredients bought from more than one supplier. */
+export function supplierPriceComparison(
+  movements: {
+    ingredientId: string;
+    type: string;
+    quantity: number;
+    unitCost?: number;
+    reference: string;
+    createdAt: string;
+  }[],
+  purchaseOrders: {
+    id: string;
+    number: string;
+    supplierId: string;
+    status: string;
+  }[],
+  ingredients: { id: string; name: string; unit: string }[],
+  suppliers: { id: string; name: string }[]
+): {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  prices: { supplierId: string; supplierName: string; unitCost: number }[];
+  spreadPercent: number;
+}[] {
+  // purchase movements carry the PO number as their reference — map it to the supplier
+  const poSupplier = new Map<string, string>();
+  for (const po of purchaseOrders) {
+    poSupplier.set(po.number, po.supplierId);
+    poSupplier.set(po.id, po.supplierId);
+  }
+  const latest = new Map<string, Map<string, { unitCost: number; at: string }>>();
+  for (const movement of movements) {
+    if (movement.type !== 'purchase' || movement.unitCost === undefined) continue;
+    const supplierId = poSupplier.get(movement.reference);
+    if (!supplierId) continue;
+    const perIngredient =
+      latest.get(movement.ingredientId) ?? new Map<string, { unitCost: number; at: string }>();
+    const current = perIngredient.get(supplierId);
+    if (!current || movement.createdAt > current.at) {
+      perIngredient.set(supplierId, {
+        unitCost: movement.unitCost,
+        at: movement.createdAt,
+      });
+    }
+    latest.set(movement.ingredientId, perIngredient);
+  }
+  const rows = [];
+  for (const [ingredientId, perSupplier] of latest) {
+    if (perSupplier.size < 2) continue;
+    const ingredient = ingredients.find((item) => item.id === ingredientId);
+    if (!ingredient) continue;
+    const prices = [...perSupplier.entries()]
+      .map(([supplierId, entry]) => ({
+        supplierId,
+        supplierName:
+          suppliers.find((supplier) => supplier.id === supplierId)?.name ??
+          supplierId,
+        unitCost: entry.unitCost,
+      }))
+      .sort((a, b) => a.unitCost - b.unitCost);
+    const cheapest = prices[0].unitCost;
+    const priciest = prices[prices.length - 1].unitCost;
+    rows.push({
+      ingredientId,
+      name: ingredient.name,
+      unit: ingredient.unit,
+      prices,
+      spreadPercent:
+        cheapest > 0 ? Math.round(((priciest - cheapest) / cheapest) * 100) : 0,
+    });
+  }
+  rows.sort((a, b) => b.spreadPercent - a.spreadPercent);
+  return rows;
+}

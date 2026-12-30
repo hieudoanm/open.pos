@@ -149,3 +149,6 @@
 112. ~~online rejection reasons~~ (done: categorized reasons on inbox rejection, persisted on the entry for audit)
 113. ~~prep batch production~~ (done: production recipes converting raw ingredients into prepped stock with validated inputs and referenced movement sets)
 114. ~~voids by reason~~ (done: cancelled-line exposure grouped by void reason in the loss-control reports)
+115. ~~waitlist quote accuracy~~ (done: quoted-vs-actual wait statistics — overrun average and within-quote percentage)
+116. ~~supplier price comparison~~ (done: latest purchase price per supplier for multi-supplier ingredients with spread badges)
+117. ~~menu item cloning~~ (done: one-click duplication with copy naming and unique-sku validation)

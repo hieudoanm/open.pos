@@ -3494,3 +3494,31 @@ describe('online rejection reasons', () => {
     expect(rejected.rejectionReason).toBe('outOfStock');
   });
 });
+
+describe('menu item cloning', () => {
+  it('clones an item with a copy name and unique sku', () => {
+    const { result } = renderHook(() => usePos());
+    const before = result.current.data.menuItems.length;
+    act(() => {
+      result.current.cloneMenuItem('menu-flan');
+    });
+    const items = result.current.data.menuItems;
+    expect(items.length).toBe(before + 1);
+    const clone = items.find((item) => item.name.includes('(copy)'))!;
+    expect(clone.id).not.toBe('menu-flan');
+    expect(clone.sku).toContain('-COPY');
+    expect(clone.price).toBe(
+      result.current.data.menuItems.find((item) => item.id === 'menu-flan')!
+        .price
+    );
+  });
+
+  it('rejects cloning unknown items', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() =>
+      act(() => {
+        result.current.cloneMenuItem('menu-missing');
+      })
+    ).toThrow(/not found/);
+  });
+});

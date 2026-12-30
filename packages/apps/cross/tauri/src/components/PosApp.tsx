@@ -62,6 +62,8 @@ import {
   refundsByReason,
   seatingMinutes,
   voidsByReason,
+  waitlistQuoteAccuracy,
+  supplierPriceComparison,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -3041,6 +3043,16 @@ const activeTicketCount = data.orders.reduce(
                       ) : null}
                     </td>
                     <td className="text-right">
+                      <button
+                        className="btn btn-ghost btn-xs mr-1"
+                        aria-label={`Clone ${item.name}`}
+                        onClick={() =>
+                          run(() => {
+                            pos.cloneMenuItem(item.id);
+                          }, `${item.name} cloned.`)
+                        }>
+                        Clone
+                      </button>
                       <button
                         className={cx(
                           'btn btn-xs mr-1',
@@ -7071,6 +7083,111 @@ const activeTicketCount = data.orders.reduce(
                       {report.averagePartySize.toFixed(1)}
                     </p>
                   </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Waitlist quote accuracy</h2>
+            {(() => {
+              const accuracy = waitlistQuoteAccuracy(data.waitlist ?? []);
+              if (accuracy.seatedWithQuotes === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No quoted waitlist entries seated yet — quote parties at the
+                    door to build accuracy history.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div>
+                    <p className="text-base-content/50 text-xs">Avg quoted</p>
+                    <p className="font-mono text-lg font-black">
+                      {Math.round(accuracy.averageQuotedMinutes)}m
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Avg actual</p>
+                    <p className="font-mono text-lg font-black">
+                      {Math.round(accuracy.averageActualMinutes)}m
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Overrun</p>
+                    <p
+                      className={cx(
+                        'font-mono text-lg font-black',
+                        accuracy.averageOverrun > 3
+                          ? 'text-error'
+                          : 'text-success'
+                      )}>
+                      {accuracy.averageOverrun > 0 ? '+' : ''}
+                      {accuracy.averageOverrun.toFixed(1)}m
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-base-content/50 text-xs">Within quote</p>
+                    <p className="font-mono text-lg font-black">
+                      {accuracy.withinQuotePercent}%
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Supplier price comparison</h2>
+            {(() => {
+              const rows = supplierPriceComparison(
+                data.stockMovements,
+                data.purchaseOrders ?? [],
+                data.ingredients,
+                data.suppliers ?? []
+              );
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    Buy the same ingredient from two suppliers to compare their
+                    pricing here.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 space-y-2">
+                  {rows.slice(0, 6).map((row) => (
+                    <div key={row.ingredientId} className="text-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold">{row.name}</span>
+                        <span
+                          className={cx(
+                            'badge badge-xs',
+                            row.spreadPercent > 15
+                              ? 'badge-error'
+                              : row.spreadPercent > 5
+                                ? 'badge-warning'
+                                : 'badge-ghost'
+                          )}>
+                          {row.spreadPercent}% spread
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap gap-2">
+                        {row.prices.map((price, index) => (
+                          <span
+                            key={price.supplierId}
+                            className={cx(
+                              'font-mono text-xs',
+                              index === 0
+                                ? 'text-success font-bold'
+                                : 'text-base-content/50'
+                            )}>
+                            {price.supplierName} {formatVnd(price.unitCost)}/
+                            {row.unit}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               );
             })()}

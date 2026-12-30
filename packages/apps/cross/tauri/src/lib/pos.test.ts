@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  waitlistQuoteAccuracy,
+  supplierPriceComparison,
   voidsByReason,
   refundsByReason,
   seatingMinutes,
@@ -2988,5 +2990,109 @@ describe('voidsByReason', () => {
 
   it('ignores non-cancelled lines', () => {
     expect(voidsByReason([completed])).toHaveLength(0);
+  });
+});
+
+describe('waitlistQuoteAccuracy', () => {
+  it('computes actual-vs-quoted statistics', () => {
+    const entries = [
+      {
+        quotedMinutes: 20,
+        status: 'seated',
+        addedAt: '2025-01-01T10:00:00Z',
+        seatedAt: '2025-01-01T10:15:00Z',
+      },
+      {
+        quotedMinutes: 10,
+        status: 'seated',
+        addedAt: '2025-01-01T11:00:00Z',
+        seatedAt: '2025-01-01T11:25:00Z',
+      },
+      { quotedMinutes: 30, status: 'waiting', addedAt: '2025-01-01T12:00:00Z' },
+      {
+        status: 'seated',
+        addedAt: '2025-01-01T12:00:00Z',
+        seatedAt: '2025-01-01T12:10:00Z',
+      },
+    ];
+    const accuracy = waitlistQuoteAccuracy(entries);
+    expect(accuracy.seatedWithQuotes).toBe(2);
+    expect(accuracy.averageActualMinutes).toBe(20);
+    expect(accuracy.averageQuotedMinutes).toBe(15);
+    expect(accuracy.averageOverrun).toBeCloseTo(5);
+    expect(accuracy.withinQuotePercent).toBe(50);
+  });
+
+  it('handles the empty case', () => {
+    const accuracy = waitlistQuoteAccuracy([]);
+    expect(accuracy.seatedWithQuotes).toBe(0);
+    expect(accuracy.withinQuotePercent).toBe(0);
+  });
+});
+
+describe('supplierPriceComparison', () => {
+  const ingredients = [{ id: 'ing-1', name: 'Rice', unit: 'kg' }];
+  const suppliers = [
+    { id: 'sup-a', name: 'Alpha' },
+    { id: 'sup-b', name: 'Beta' },
+  ];
+  const purchaseOrders = [
+    { id: 'p1', number: 'PO-0001', supplierId: 'sup-a', status: 'received' },
+    { id: 'p2', number: 'PO-0002', supplierId: 'sup-b', status: 'received' },
+  ];
+
+  it('compares latest prices across suppliers with spread', () => {
+    const movements = [
+      {
+        ingredientId: 'ing-1',
+        type: 'purchase',
+        quantity: 10,
+        unitCost: 20000,
+        reference: 'PO-0001',
+        createdAt: '2025-01-01T00:00:00Z',
+      },
+      {
+        ingredientId: 'ing-1',
+        type: 'purchase',
+        quantity: 10,
+        unitCost: 25000,
+        reference: 'PO-0002',
+        createdAt: '2025-01-02T00:00:00Z',
+      },
+    ];
+    const rows = supplierPriceComparison(
+      movements,
+      purchaseOrders,
+      ingredients,
+      suppliers
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].prices).toHaveLength(2);
+    expect(rows[0].prices[0].unitCost).toBe(20000);
+    expect(rows[0].spreadPercent).toBe(25);
+  });
+
+  it('uses the latest purchase per supplier and skips single-supplier ingredients', () => {
+    const movements = [
+      {
+        ingredientId: 'ing-1',
+        type: 'purchase',
+        quantity: 10,
+        unitCost: 22000,
+        reference: 'PO-0001',
+        createdAt: '2025-01-03T00:00:00Z',
+      },
+      {
+        ingredientId: 'ing-1',
+        type: 'purchase',
+        quantity: 10,
+        unitCost: 20000,
+        reference: 'PO-0001',
+        createdAt: '2025-01-01T00:00:00Z',
+      },
+    ];
+    expect(
+      supplierPriceComparison(movements, purchaseOrders, ingredients, suppliers)
+    ).toHaveLength(0);
   });
 });
