@@ -14,6 +14,7 @@ import type {
   PurchaseOrder,
   PurchaseOrderLine,
   PurchaseOrderStatus,
+  Reservation,
   Shift,
   StockMovement,
   Supplier,
@@ -1999,4 +2000,141 @@ export function itemVelocity(
       (a, b) =>
         Math.abs(b.changePercent ?? 200) - Math.abs(a.changePercent ?? 200)
     );
+}
+
+export interface ModifierRow {
+  name: string;
+  timesChosen: number;
+  units: number;
+  upsellTotal: number;
+}
+
+/** Aggregates modifier picks across completed orders for upsell analytics. */
+export function modifierAnalytics(orders: Order[]): ModifierRow[] {
+  const rows = new Map<string, ModifierRow>();
+  for (const order of orders) {
+    if (order.status !== 'completed') continue;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      for (const modifier of line.modifiers) {
+        const row =
+          rows.get(modifier.name) ??
+          ({ name: modifier.name, timesChosen: 0, units: 0, upsellTotal: 0 } as ModifierRow);
+        row.timesChosen += 1;
+        row.units += line.quantity;
+        row.upsellTotal += modifier.priceDelta * line.quantity;
+        rows.set(modifier.name, row);
+      }
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.upsellTotal - a.upsellTotal);
+}
+
+export interface ReservationPatternReport {
+  byHour: Array<{ hour: number; bookings: number; covers: number }>;
+  averagePartySize: number;
+  partySizes: Array<{ size: number; count: number }>;
+  peakHour: number | null;
+}
+
+/** Booking patterns: when parties book for, and how large they are. */
+export function reservationPatterns(
+  reservations: Reservation[]
+): ReservationPatternReport {
+  const active = reservations.filter(
+    (reservation) => reservation.status !== 'cancelled'
+  );
+  const hourBuckets = new Map<number, { bookings: number; covers: number }>();
+  const sizeBuckets = new Map<number, number>();
+  let totalCovers = 0;
+  for (const reservation of active) {
+    const hour = new Date(reservation.startsAt).getHours();
+    const bucket = hourBuckets.get(hour) ?? { bookings: 0, covers: 0 };
+    bucket.bookings += 1;
+    bucket.covers += reservation.partySize;
+    hourBuckets.set(hour, bucket);
+    sizeBuckets.set(
+      reservation.partySize,
+      (sizeBuckets.get(reservation.partySize) ?? 0) + 1
+    );
+    totalCovers += reservation.partySize;
+  }
+  const byHour = [...hourBuckets.entries()]
+    .map(([hour, bucket]) => ({ hour, ...bucket }))
+    .sort((a, b) => a.hour - b.hour);
+  let peakHour: number | null = null;
+  let peakCovers = 0;
+  for (const row of byHour) {
+    if (row.covers > peakCovers) {
+      peakCovers = row.covers;
+      peakHour = row.hour;
+    }
+  }
+  return {
+    byHour,
+    averagePartySize: active.length ? totalCovers / active.length : 0,
+    partySizes: [...sizeBuckets.entries()]
+      .map(([size, count]) => ({ size, count }))
+      .sort((a, b) => a.size - b.size),
+    peakHour,
+  };
+}
+
+export interface StationLoadRow {
+  station: KitchenStation;
+  items: number;
+  lines: number;
+  peakHour: number | null;
+  peakItems: number;
+}
+
+/** Kitchen load per station: production volume and the peak production hour. */
+export function stationLoadReport(
+  data: WorkspaceData
+): StationLoadRow[] {
+  const itemsById = new Map(data.menuItems.map((item) => [item.id, item]));
+  const rows = new Map<
+    KitchenStation,
+    { items: number; lines: number; byHour: Map<number, number> }
+  >();
+  for (const order of data.orders) {
+    if (order.status !== 'completed') continue;
+    for (const line of order.lines) {
+      if (line.status === 'cancelled') continue;
+      const item = itemsById.get(line.menuItemId);
+      const station = item?.station;
+      if (!station) continue;
+      const row =
+        rows.get(station) ??
+        ({ items: 0, lines: 0, byHour: new Map() } as {
+          items: number;
+          lines: number;
+          byHour: Map<number, number>;
+        });
+      row.items += line.quantity;
+      row.lines += 1;
+      const hour = new Date(line.sentAt ?? order.openedAt).getHours();
+      row.byHour.set(hour, (row.byHour.get(hour) ?? 0) + line.quantity);
+      rows.set(station, row);
+    }
+  }
+  return [...rows.entries()]
+    .map(([station, row]) => {
+      let peakHour: number | null = null;
+      let peakItems = 0;
+      for (const [hour, items] of row.byHour.entries()) {
+        if (items > peakItems) {
+          peakItems = items;
+          peakHour = hour;
+        }
+      }
+      return {
+        station,
+        items: row.items,
+        lines: row.lines,
+        peakHour,
+        peakItems,
+      };
+    })
+    .sort((a, b) => b.items - a.items);
 }

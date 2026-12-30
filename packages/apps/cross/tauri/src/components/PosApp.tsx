@@ -41,6 +41,9 @@ import {
   customerSegments,
   itemVelocity,
   orderTimeline,
+  modifierAnalytics,
+  reservationPatterns,
+  stationLoadReport,
   ingredientCostTrends,
   shiftVarianceTrend,
   deliveryPerformance,
@@ -5931,6 +5934,153 @@ const activeTicketCount = data.orders.reduce(
                     ))}
                   </div>
                 </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Modifier upsell</h2>
+            {(() => {
+              const rows = modifierAnalytics(data.orders).slice(0, 10);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No modifiers chosen yet.
+                  </p>
+                );
+              }
+              const totalUpsell = rows.reduce((sum, row) => sum + row.upsellTotal, 0);
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    {formatVnd(totalUpsell)} in modifier upsell across completed orders.
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Modifier</th>
+                          <th className="text-right">Picked</th>
+                          <th className="text-right">Units</th>
+                          <th className="text-right">Upsell</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row.name}>
+                            <td>{row.name}</td>
+                            <td className="text-right font-mono">{row.timesChosen}</td>
+                            <td className="text-right font-mono">{row.units}</td>
+                            <td className="text-right font-mono">
+                              {formatVnd(row.upsellTotal)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Reservation patterns</h2>
+            {(() => {
+              const report = reservationPatterns(data.reservations);
+              if (report.byHour.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No reservations yet.
+                  </p>
+                );
+              }
+              const maxCovers = Math.max(...report.byHour.map((row) => row.covers), 1);
+              return (
+                <>
+                  <p className="text-base-content/50 mt-2 text-xs">
+                    Average party size{' '}
+                    <span className="font-mono font-bold">
+                      {report.averagePartySize.toFixed(1)}
+                    </span>
+                    {report.peakHour !== null ? (
+                      <>
+                        {' '}
+                        · peak booking hour{' '}
+                        <span className="font-mono font-bold">
+                          {String(report.peakHour).padStart(2, '0')}:00
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
+                  <div className="mt-3 space-y-1.5">
+                    {report.byHour.map((row) => (
+                      <div key={row.hour} className="flex items-center gap-2">
+                        <span className="text-base-content/50 w-10 font-mono text-xs">
+                          {String(row.hour).padStart(2, '0')}:00
+                        </span>
+                        <div className="bg-base-300 h-3.5 flex-1 overflow-hidden rounded">
+                          <div
+                            className={cx(
+                              'h-full rounded',
+                              row.hour === report.peakHour ? 'bg-warning' : 'bg-base-content/45'
+                            )}
+                            style={{ width: `${(row.covers / maxCovers) * 100}%` }}
+                          />
+                        </div>
+                        <span className="text-base-content/50 w-14 text-right font-mono text-xs">
+                          {row.covers} cv
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1">
+                    {report.partySizes.map((row) => (
+                      <span key={row.size} className="badge badge-ghost badge-xs">
+                        {row.size}p × {row.count}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Kitchen station load</h2>
+            {(() => {
+              const rows = stationLoadReport(data);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No production data yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Station</th>
+                        <th className="text-right">Items</th>
+                        <th className="text-right">Lines</th>
+                        <th className="text-right">Peak hour</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.station}>
+                          <td className="font-bold">{row.station}</td>
+                          <td className="text-right font-mono">{row.items}</td>
+                          <td className="text-right font-mono">{row.lines}</td>
+                          <td className="text-right font-mono">
+                            {row.peakHour !== null
+                              ? `${String(row.peakHour).padStart(2, '0')}:00 (${row.peakItems})`
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               );
             })()}
           </Card>

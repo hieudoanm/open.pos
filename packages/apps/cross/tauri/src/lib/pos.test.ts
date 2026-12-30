@@ -64,6 +64,9 @@ import {
   purchaseOrderValue,
   validatePurchaseOrderDraft,
   weightedAverageCost,
+  modifierAnalytics,
+  reservationPatterns,
+  stationLoadReport,
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type { Order, Promotion } from './types';
@@ -2105,5 +2108,142 @@ describe('itemVelocity', () => {
     ];
     const rows = itemVelocity(data.orders, now);
     expect(rows[0].changePercent).toBeNull();
+  });
+});
+
+describe('modifierAnalytics', () => {
+  it('aggregates modifier picks with upsell totals', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        lines: [
+          {
+            ...base.lines[0],
+            quantity: 2,
+            modifiers: [
+              { id: 'm1', name: 'Extra shot', priceDelta: 10000 },
+              { id: 'm2', name: 'Oat milk', priceDelta: 5000 },
+            ],
+          },
+          {
+            ...base.lines[0],
+            id: 'line-2',
+            quantity: 1,
+            modifiers: [{ id: 'm1', name: 'Extra shot', priceDelta: 10000 }],
+          },
+        ],
+      },
+    ];
+    const rows = modifierAnalytics(data.orders);
+    expect(rows[0].name).toBe('Extra shot');
+    expect(rows[0].timesChosen).toBe(2);
+    expect(rows[0].units).toBe(3);
+    expect(rows[0].upsellTotal).toBe(30000);
+    const oat = rows.find((row) => row.name === 'Oat milk')!;
+    expect(oat.upsellTotal).toBe(10000);
+  });
+
+  it('ignores cancelled lines and incomplete orders', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    data.orders = [
+      {
+        ...base,
+        lines: [
+          {
+            ...base.lines[0],
+            status: 'cancelled',
+            modifiers: [{ id: 'm1', name: 'Extra shot', priceDelta: 10000 }],
+          },
+        ],
+      },
+      {
+        ...base,
+        id: 'open-one',
+        status: 'sent',
+        lines: [
+          {
+            ...base.lines[0],
+            modifiers: [{ id: 'm1', name: 'Extra shot', priceDelta: 10000 }],
+          },
+        ],
+      },
+    ];
+    expect(modifierAnalytics(data.orders)).toHaveLength(0);
+  });
+});
+
+describe('reservationPatterns', () => {
+  it('buckets bookings by hour and computes averages', () => {
+    const data = createSeedWorkspace();
+    const reservations = [
+      {
+        ...data.reservations[0],
+        id: 'r1',
+        startsAt: '2026-01-05T19:00:00',
+        partySize: 4,
+        status: 'seated' as const,
+      },
+      {
+        ...data.reservations[0],
+        id: 'r2',
+        startsAt: '2026-01-06T19:30:00',
+        partySize: 2,
+        status: 'completed' as const,
+      },
+      {
+        ...data.reservations[0],
+        id: 'r3',
+        startsAt: '2026-01-06T12:00:00',
+        partySize: 6,
+        status: 'cancelled' as const,
+      },
+    ];
+    const report = reservationPatterns(reservations);
+    expect(report.byHour).toHaveLength(1);
+    expect(report.byHour[0].hour).toBe(19);
+    expect(report.byHour[0].covers).toBe(6);
+    expect(report.averagePartySize).toBe(3);
+    expect(report.peakHour).toBe(19);
+    const size4 = report.partySizes.find((row) => row.size === 4);
+    expect(size4?.count).toBe(1);
+  });
+
+  it('excludes cancelled reservations', () => {
+    const data = createSeedWorkspace();
+    const report = reservationPatterns([
+      { ...data.reservations[0], status: 'cancelled' as const },
+    ]);
+    expect(report.byHour).toHaveLength(0);
+    expect(report.peakHour).toBeNull();
+  });
+});
+
+describe('stationLoadReport', () => {
+  it('aggregates production volume per station with peak hour', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders.find((order) => order.status === 'completed')!;
+    const item = data.menuItems.find(
+      (candidate) => candidate.id === base.lines[0].menuItemId
+    )!;
+    data.orders = [
+      {
+        ...base,
+        lines: [
+          { ...base.lines[0], quantity: 4, sentAt: '2026-01-05T12:15:00' },
+          { ...base.lines[0], id: 'l2', quantity: 2, sentAt: '2026-01-05T12:45:00' },
+          { ...base.lines[0], id: 'l3', quantity: 1, sentAt: '2026-01-05T19:10:00' },
+        ],
+      },
+    ];
+    const rows = stationLoadReport(data);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].station).toBe(item.station);
+    expect(rows[0].items).toBe(7);
+    expect(rows[0].lines).toBe(3);
+    expect(rows[0].peakHour).toBe(12);
+    expect(rows[0].peakItems).toBe(6);
   });
 });

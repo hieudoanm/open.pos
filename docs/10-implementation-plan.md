@@ -113,3 +113,6 @@
 76. ~~order audit timeline~~ (done: per-order chronological audit view — opened, items, payments, kitchen, delivery and closure events with amounts)
 77. ~~item velocity~~ (done: week-over-week unit movement report with trend percentages)
 78. ~~tauri shell hardening~~ (done: native customer-display window command — always-on-top second-screen window with focus-recall, enabled via `withGlobalTauri`; settings shortcut with browser-tab fallback)
+79. ~~modifier analytics~~ (done: modifier upsell report — picks, units and upsell revenue per modifier across completed orders)
+80. ~~reservation patterns~~ (done: booking-hour heat bars with covers, average party size, party-size distribution)
+81. ~~station load report~~ (done: per-station production volume with peak production hour)
