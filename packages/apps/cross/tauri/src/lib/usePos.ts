@@ -160,6 +160,11 @@ export interface PosState {
   splitLines: (orderId: string, lineIds: string[]) => string;
   duplicateOrder: (orderId: string) => string;
   moveTablePosition: (tableId: string, posX: number, posY: number) => void;
+  moveOrderLines: (
+    sourceOrderId: string,
+    lineIds: string[],
+    targetOrderId?: string
+  ) => string;
   transferOrder: (orderId: string, tableId: string) => void;
   openShift: (cashier: string, openingCash: number) => void;
   closeShift: (
@@ -1548,6 +1553,104 @@ export function usePos(): PosState {
         };
         return { ...next, tables: syncTables(next) };
       });
+    },
+    [data]
+  );
+
+  const moveOrderLines = useCallback(
+    (
+      sourceOrderId: string,
+      lineIds: string[],
+      targetOrderId?: string
+    ): string => {
+      const source = requireActiveOrder(data, sourceOrderId);
+      if (lineIds.length === 0) {
+        throw new Error('Select at least one line to move.');
+      }
+      const unique = [...new Set(lineIds)];
+      const moving = source.lines.filter((line) => unique.includes(line.id));
+      if (moving.length !== unique.length) {
+        throw new Error('Some lines are not on this check.');
+      }
+      if (moving.some((line) => line.status === 'cancelled')) {
+        throw new Error('Cancelled lines cannot be moved.');
+      }
+      if (moving.length === source.lines.length) {
+        throw new Error(
+          'Move would empty the check — transfer or close it instead.'
+        );
+      }
+      if (source.payments.length > 0) {
+        throw new Error('Split checks before recording payments.');
+      }
+      if (targetOrderId === sourceOrderId) {
+        throw new Error('Choose a different target check.');
+      }
+      const target = targetOrderId
+        ? requireActiveOrder(data, targetOrderId)
+        : undefined;
+      if (target) {
+        if (target.payments.length > 0) {
+          throw new Error('Cannot move lines onto a check with payments.');
+        }
+        if (target.channel !== source.channel) {
+          throw new Error('Checks must share the same channel.');
+        }
+      }
+      const newOrderId = target ? target.id : makeId('order');
+      setData((current) => {
+        const freshSource = current.orders.find(
+          (candidate) => candidate.id === sourceOrderId
+        );
+        if (!freshSource) return current;
+        const movedLines = freshSource.lines.filter((line) =>
+          unique.includes(line.id)
+        );
+        const remaining = freshSource.lines.filter(
+          (line) => !unique.includes(line.id)
+        );
+        const orders = current.orders.map((candidate) => {
+          if (candidate.id === sourceOrderId) {
+            const updated = { ...candidate, lines: remaining };
+            return { ...updated, status: deriveOrderStatus(updated) };
+          }
+          if (target && candidate.id === target.id) {
+            const updated = {
+              ...candidate,
+              lines: [...candidate.lines, ...movedLines],
+            };
+            return { ...updated, status: deriveOrderStatus(updated) };
+          }
+          return candidate;
+        });
+        if (!target) {
+          const created: Order = {
+            id: newOrderId,
+            number: nextOrderNumber(current),
+            channel: freshSource.channel,
+            tableId: freshSource.tableId,
+            customerId: freshSource.customerId,
+            status: 'open',
+            lines: movedLines,
+            discountAmount: 0,
+            serviceChargeRate: freshSource.serviceChargeRate,
+            payments: [],
+            openedAt: new Date().toISOString(),
+            source: `Split from ${freshSource.number}`,
+            staffId: freshSource.staffId,
+            deliveryAddress: freshSource.deliveryAddress,
+            deliveryPhone: freshSource.deliveryPhone,
+          };
+          const withStatus = {
+            ...created,
+            status: deriveOrderStatus(created),
+          };
+          orders.push(withStatus);
+        }
+        const next = { ...current, orders };
+        return { ...next, tables: syncTables(next) };
+      });
+      return newOrderId;
     },
     [data]
   );
@@ -2947,6 +3050,7 @@ export function usePos(): PosState {
     togglePromotion,
     cancelOrder,
     mergeOrders,
+    moveOrderLines,
     transferOrder,
     openShift,
     closeShift,

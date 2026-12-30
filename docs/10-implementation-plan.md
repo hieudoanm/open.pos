@@ -116,3 +116,6 @@
 79. ~~modifier analytics~~ (done: modifier upsell report — picks, units and upsell revenue per modifier across completed orders)
 80. ~~reservation patterns~~ (done: booking-hour heat bars with covers, average party size, party-size distribution)
 81. ~~station load report~~ (done: per-station production volume with peak production hour)
+82. ~~line transfer between checks~~ (done: split mode targets any same-channel active check — moves lines onto an existing check or a new split, preserving production status)
+83. ~~sku quick-entry~~ (done: exact-SKU + Enter in register search opens the item customizer — scan-gun friendly)
+84. ~~kitchen ticket reprint~~ (done: per-ticket reprint action on kitchen display line cards reopening the printable production ticket)

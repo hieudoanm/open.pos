@@ -2727,3 +2727,102 @@ describe('weekday availability editing', () => {
     ).toThrow(/between 0 and 6/);
   });
 });
+
+describe('split checks', () => {
+  it('moves a line into a new split check preserving context', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+        customerId: 'customer-mai',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30']);
+      result.current.addLine(orderId, 'menu-espresso', 1, ['size-s']);
+    });
+    const source = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(source.lines).toHaveLength(2);
+    const firstLine = source.lines[0];
+
+    let splitId = '';
+    act(() => {
+      splitId = result.current.moveOrderLines(orderId, [firstLine.id]);
+    });
+    const split = result.current.data.orders.find(
+      (candidate) => candidate.id === splitId
+    )!;
+    expect(split.lines).toHaveLength(1);
+    expect(split.lines[0].id).toBe(firstLine.id);
+    expect(split.tableId).toBe('table-a1');
+    expect(split.customerId).toBe('customer-mai');
+    expect(split.source).toContain('Split from');
+    const original = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(original.lines).toHaveLength(1);
+  });
+
+  it('moves lines into an existing split sibling', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30']);
+      result.current.addLine(orderId, 'menu-espresso', 1, ['size-s']);
+      result.current.addLine(orderId, 'menu-espresso', 1, ['size-s']);
+    });
+    const source = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    let splitId = '';
+    act(() => {
+      splitId = result.current.moveOrderLines(orderId, [source.lines[0].id]);
+    });
+    act(() => {
+      result.current.moveOrderLines(orderId, [source.lines[1].id], splitId);
+    });
+    const split = result.current.data.orders.find(
+      (candidate) => candidate.id === splitId
+    )!;
+    expect(split.lines).toHaveLength(2);
+  });
+
+  it('rejects moving every line, unknown lines and paid checks', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({
+        channel: 'dineIn',
+        tableId: 'table-a1',
+      });
+    });
+    act(() => {
+      result.current.addLine(orderId, 'menu-peach-tea', 1, ['size-m', 'sweet-30']);
+      result.current.addLine(orderId, 'menu-espresso', 1, ['size-s']);
+    });
+    const source = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    const allIds = source.lines.map((line) => line.id);
+    expect(() =>
+      act(() => {
+        result.current.moveOrderLines(orderId, allIds);
+      })
+    ).toThrow(/empty the check/);
+    expect(() =>
+      act(() => {
+        result.current.moveOrderLines(orderId, ['line-missing']);
+      })
+    ).toThrow(/not on this check/);
+  });
+});

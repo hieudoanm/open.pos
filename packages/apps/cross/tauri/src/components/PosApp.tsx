@@ -378,6 +378,7 @@ export default function PosApp() {
   const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
   const [splitMode, setSplitMode] = useState(false);
   const [splitLineIds, setSplitLineIds] = useState<string[]>([]);
+  const [splitTargetId, setSplitTargetId] = useState('');
   const [floorDragId, setFloorDragId] = useState<string | null>(null);
   const floorRef = useRef<HTMLDivElement>(null);
   const [customerName, setCustomerName] = useState('');
@@ -1129,6 +1130,18 @@ const activeTicketCount = data.orders.reduce(
                 aria-label="Search menu items"
                 value={menuSearch}
                 onChange={(event) => setMenuSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return;
+                  const query = menuSearch.trim().toLowerCase();
+                  if (!query || !selectedOrder) return;
+                  const matches = visibleItems.filter(
+                    (item) => item.sku.toLowerCase() === query
+                  );
+                  if (matches.length === 1) {
+                    openCustomizer(matches[0]);
+                    setMenuSearch('');
+                  }
+                }}
               />
             </div>
             {(() => {
@@ -1754,21 +1767,44 @@ const activeTicketCount = data.orders.reduce(
                 </button>
                 {splitMode ? (
                   <>
+                    <select
+                      className="select select-bordered select-sm"
+                      aria-label="Split target check"
+                      value={splitTargetId}
+                      onChange={(event) => setSplitTargetId(event.target.value)}>
+                      <option value="">New check</option>
+                      {openOrders
+                        .filter(
+                          (order) =>
+                            order.id !== selectedOrder.id &&
+                            order.channel === selectedOrder.channel &&
+                            order.payments.length === 0
+                        )
+                        .map((order) => (
+                          <option key={order.id} value={order.id}>
+                            {order.number}
+                          </option>
+                        ))}
+                    </select>
                     <button
                       className="btn btn-warning btn-sm"
                       disabled={splitLineIds.length === 0}
                       onClick={() =>
                         run(() => {
-                          const newId = pos.splitLines(
+                          const newId = pos.moveOrderLines(
                             selectedOrder.id,
-                            splitLineIds
+                            splitLineIds,
+                            splitTargetId || undefined
                           );
                           setSelectedOrderId(newId);
                           setSplitMode(false);
                           setSplitLineIds([]);
-                        }, 'Lines moved to a new check.')
+                          setSplitTargetId('');
+                        }, splitTargetId
+                          ? 'Lines moved to the selected check.'
+                          : 'Lines moved to a new check.')
                       }>
-                      Move {splitLineIds.length} to new check
+                      Move {splitLineIds.length} lines
                     </button>
                     <button
                       className="btn btn-ghost btn-sm"
@@ -3662,6 +3698,14 @@ const activeTicketCount = data.orders.reduce(
                           </p>
                           <p className="text-base-content/50 font-mono text-xs">
                             {order.number} · {formatTime(order.openedAt)}
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs ml-1"
+                              title="Reprint kitchen ticket"
+                              aria-label={`Reprint ticket ${order.number}`}
+                              onClick={() => setTicketOrderId(order.id)}>
+                              <PiPrinter />
+                            </button>
                           </p>
                           {(() => {
                             const minutes = lineAgeMinutes(line, order, now);
