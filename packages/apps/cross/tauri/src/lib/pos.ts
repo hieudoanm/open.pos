@@ -1042,6 +1042,13 @@ export function withinTimeWindow(
 
 export function isItemAvailableAt(item: MenuItem, date: Date): boolean {
   if (!item.active || item.soldOut) return false;
+  if (
+    item.availableDays &&
+    item.availableDays.length > 0 &&
+    !item.availableDays.includes(date.getDay())
+  ) {
+    return false;
+  }
   return withinTimeWindow(item.availableFrom, item.availableTo, date);
 }
 
@@ -1753,4 +1760,82 @@ export function staffHours(
     rows.set(entry.staffId, row);
   }
   return [...rows.values()].sort((a, b) => b.totalMinutes - a.totalMinutes);
+}
+
+export interface CostTrendRow {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  purchases: number;
+  firstCost: number;
+  latestCost: number;
+  changePercent: number;
+}
+
+export function ingredientCostTrends(data: WorkspaceData): CostTrendRow[] {
+  const rows: CostTrendRow[] = [];
+  for (const ingredient of data.ingredients) {
+    const purchases = data.stockMovements
+      .filter(
+        (movement) =>
+          movement.type === 'purchase' &&
+          movement.ingredientId === ingredient.id &&
+          movement.unitCost !== undefined &&
+          movement.unitCost > 0
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (purchases.length < 2) continue;
+    const firstCost = purchases[0].unitCost!;
+    const latestCost = purchases[purchases.length - 1].unitCost!;
+    if (firstCost === latestCost) continue;
+    rows.push({
+      ingredientId: ingredient.id,
+      name: ingredient.name,
+      unit: ingredient.unit,
+      purchases: purchases.length,
+      firstCost,
+      latestCost,
+      changePercent: ((latestCost - firstCost) / firstCost) * 100,
+    });
+  }
+  return rows.sort(
+    (a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent)
+  );
+}
+
+export interface ShiftVarianceRow {
+  shiftId: string;
+  label: string;
+  cashier: string;
+  closedAt: string;
+  variance: number;
+}
+
+export function shiftVarianceTrend(data: WorkspaceData): {
+  rows: ShiftVarianceRow[];
+  totalVariance: number;
+  overCount: number;
+  underCount: number;
+  exactCount: number;
+} {
+  const rows: ShiftVarianceRow[] = [];
+  for (const shift of data.shifts) {
+    if (shift.status !== 'closed' || shift.closingCash == null) continue;
+    const metrics = shiftMetrics(data.orders, shift, data.cashEvents ?? []);
+    rows.push({
+      shiftId: shift.id,
+      label: shift.label,
+      cashier: shift.cashier,
+      closedAt: shift.closedAt ?? '',
+      variance: shift.closingCash - metrics.expectedCash,
+    });
+  }
+  rows.sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+  return {
+    rows,
+    totalVariance: rows.reduce((sum, row) => sum + row.variance, 0),
+    overCount: rows.filter((row) => row.variance > 0).length,
+    underCount: rows.filter((row) => row.variance < 0).length,
+    exactCount: rows.filter((row) => row.variance === 0).length,
+  };
 }

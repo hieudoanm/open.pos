@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  ingredientCostTrends,
+  shiftVarianceTrend,
   deliveryPerformance,
   staffHours,
   salesByHour,
@@ -1907,5 +1909,99 @@ describe('staffHours', () => {
       '2026-02-01T00:00:00'
     );
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe('weekday availability', () => {
+  it('hides items on non-available weekdays', () => {
+    const item = {
+      ...createSeedWorkspace().menuItems[0],
+      availableDays: [1, 2, 3, 4, 5],
+    };
+    const monday = new Date('2026-01-05T12:00:00'); // a Monday
+    const sunday = new Date('2026-01-04T12:00:00'); // a Sunday
+    expect(monday.getDay()).toBe(1);
+    expect(sunday.getDay()).toBe(0);
+    expect(isItemAvailableAt(item, monday)).toBe(true);
+    expect(isItemAvailableAt(item, sunday)).toBe(false);
+  });
+
+  it('empty availableDays means every day', () => {
+    const item = {
+      ...createSeedWorkspace().menuItems[0],
+      availableDays: [] as number[],
+    };
+    expect(isItemAvailableAt(item, new Date('2026-01-04T12:00:00'))).toBe(true);
+  });
+});
+
+describe('ingredientCostTrends', () => {
+  it('detects cost increases across purchase history', () => {
+    const data = createSeedWorkspace();
+    const ingredient = data.ingredients[0];
+    data.stockMovements = [
+      {
+        id: 'm1',
+        ingredientId: ingredient.id,
+        type: 'purchase',
+        quantity: 100,
+        unitCost: 100,
+        reference: 'GRN-1',
+        note: '',
+        createdAt: '2026-01-01T10:00:00',
+      },
+      {
+        id: 'm2',
+        ingredientId: ingredient.id,
+        type: 'purchase',
+        quantity: 100,
+        unitCost: 120,
+        reference: 'GRN-2',
+        note: '',
+        createdAt: '2026-01-15T10:00:00',
+      },
+    ];
+    const rows = ingredientCostTrends(data);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].changePercent).toBeCloseTo(20);
+    expect(rows[0].firstCost).toBe(100);
+    expect(rows[0].latestCost).toBe(120);
+  });
+
+  it('skips ingredients with fewer than two priced purchases or flat costs', () => {
+    const data = createSeedWorkspace();
+    const ingredient = data.ingredients[0];
+    data.stockMovements = [
+      {
+        id: 'm1',
+        ingredientId: ingredient.id,
+        type: 'purchase',
+        quantity: 100,
+        unitCost: 100,
+        reference: 'GRN-1',
+        note: '',
+        createdAt: '2026-01-01T10:00:00',
+      },
+    ];
+    expect(ingredientCostTrends(data)).toHaveLength(0);
+  });
+});
+
+describe('shiftVarianceTrend', () => {
+  it('summarizes variance across closed shifts', () => {
+    const data = createSeedWorkspace();
+    const closed = data.shifts.filter((shift) => shift.status === 'closed');
+    const trend = shiftVarianceTrend(data);
+    expect(trend.rows.length).toBe(closed.length);
+    expect(
+      trend.overCount + trend.underCount + trend.exactCount
+    ).toBe(trend.rows.length);
+    expect(typeof trend.totalVariance).toBe('number');
+  });
+
+  it('ignores open shifts', () => {
+    const data = createSeedWorkspace();
+    data.shifts = data.shifts.filter((shift) => shift.status !== 'closed');
+    expect(shiftVarianceTrend(data).rows).toHaveLength(0);
   });
 });

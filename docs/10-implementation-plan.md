@@ -100,6 +100,9 @@
 70. ~~shift X-reports~~ (done: interim mid-shift readings)
 71. ~~delivery performance~~ (done: per-driver out-for-delivery analytics)
 72. ~~staff time-clock~~ (done: clock in/out with hours reporting)
+73. ~~weekday availability~~ (done: per-item weekday selling restrictions)
+74. ~~cost trends~~ (done: ingredient purchase-price inflation tracking)
+75. ~~cash variance trend~~ (done: over/under analysis across closed shifts)
 
 ## Next vertical slices
 

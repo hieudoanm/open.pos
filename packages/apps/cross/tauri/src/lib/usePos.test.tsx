@@ -2695,3 +2695,35 @@ describe('staff time-clock', () => {
     ).toThrow(/not found/);
   });
 });
+
+describe('weekday availability editing', () => {
+  it('persists weekday restrictions on menu items', async () => {
+    const { result } = await setup();
+    const item = result.current.data.menuItems[0];
+    act(() => {
+      result.current.updateMenuItem(item.id, { availableDays: [1, 2, 3] });
+    });
+    expect(
+      result.current.data.menuItems.find((entry) => entry.id === item.id)
+        ?.availableDays
+    ).toEqual([1, 2, 3]);
+  });
+
+  it('rejects out-of-range days', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+          availableDays: [7],
+        });
+      })
+    ).toThrow(/between 0 and 6/);
+    expect(() =>
+      act(() => {
+        result.current.updateMenuItem(result.current.data.menuItems[0].id, {
+          availableDays: [-1],
+        });
+      })
+    ).toThrow(/between 0 and 6/);
+  });
+});

@@ -210,6 +210,7 @@ export interface PosState {
         | 'soldOut'
         | 'targetPrepMinutes'
         | 'channelPrices'
+        | 'availableDays'
       >
     >
   ) => void;
@@ -1809,6 +1810,7 @@ export function usePos(): PosState {
           | 'soldOut'
           | 'targetPrepMinutes'
           | 'channelPrices'
+          | 'availableDays'
         >
       >
     ) => {
@@ -1831,6 +1833,14 @@ export function usePos(): PosState {
             throw new Error('Channel prices cannot be negative.');
           }
         }
+      }
+      if (
+        patch.availableDays &&
+        patch.availableDays.some(
+          (day) => !Number.isInteger(day) || day < 0 || day > 6
+        )
+      ) {
+        throw new Error('Available days must be integers between 0 and 6.');
       }
       if (!data.menuItems.some((item) => item.id === itemId)) {
         throw new Error('Menu item not found.');

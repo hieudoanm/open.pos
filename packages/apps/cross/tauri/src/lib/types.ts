@@ -62,6 +62,8 @@ export interface MenuItem {
   recipe: RecipeLine[];
   availableFrom?: string;
   availableTo?: string;
+  /** Weekdays (0 = Sunday … 6 = Saturday) the item is sold; empty means every day. */
+  availableDays?: number[];
 }
 
 export interface Ingredient {

@@ -38,6 +38,8 @@ import {
   expiryState,
   expiryValueReport,
   customerSegments,
+  ingredientCostTrends,
+  shiftVarianceTrend,
   deliveryPerformance,
   staffHours,
   marketBasket,
@@ -2659,6 +2661,46 @@ const activeTicketCount = data.orders.reduce(
                             }
                           }}
                         />
+                      </div>
+                      <div className="mt-1 flex gap-px">
+                        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(
+                          (label, day) => {
+                            const days = item.availableDays ?? [];
+                            const on = days.length === 0 || days.includes(day);
+                            return (
+                              <button
+                                key={day}
+                                type="button"
+                                title={`Toggle ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day]}`}
+                                aria-label={`${item.name} ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day]}`}
+                                aria-pressed={on}
+                                className={cx(
+                                  'btn btn-xs h-5 min-h-0 w-5 px-0 text-[10px]',
+                                  on ? 'btn-neutral' : 'btn-ghost opacity-40'
+                                )}
+                                onClick={() => {
+                                  const current = item.availableDays ?? [];
+                                  const base =
+                                    current.length === 0
+                                      ? [0, 1, 2, 3, 4, 5, 6]
+                                      : current;
+                                  const next = base.includes(day)
+                                    ? base.filter((d) => d !== day)
+                                    : [...base, day].sort((a, b) => a - b);
+                                  run(
+                                    () =>
+                                      pos.updateMenuItem(item.id, {
+                                        availableDays:
+                                          next.length === 7 ? undefined : next,
+                                      }),
+                                    'Weekday availability updated.'
+                                  );
+                                }}>
+                                {label}
+                              </button>
+                            );
+                          }
+                        )}
                       </div>
                     </td>
                     <td className="text-xs">
@@ -5759,6 +5801,123 @@ const activeTicketCount = data.orders.reduce(
                     </tbody>
                   </table>
                 </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Ingredient cost trends</h2>
+            {(() => {
+              const rows = ingredientCostTrends(data);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No cost changes detected across purchase history yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Ingredient</th>
+                        <th className="text-right">Was</th>
+                        <th className="text-right">Now</th>
+                        <th className="text-right">Change</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.slice(0, 8).map((row) => (
+                        <tr key={row.ingredientId}>
+                          <td>
+                            {row.name}
+                            <span className="text-base-content/40 ml-1 font-mono text-xs">
+                              /{row.unit}
+                            </span>
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.firstCost)}
+                          </td>
+                          <td className="text-right font-mono">
+                            {formatVnd(row.latestCost)}
+                          </td>
+                          <td className="text-right">
+                            <span
+                              className={cx(
+                                'badge badge-sm',
+                                row.changePercent > 5
+                                  ? 'badge-error'
+                                  : row.changePercent > 0
+                                    ? 'badge-warning'
+                                    : 'badge-success'
+                              )}>
+                              {row.changePercent > 0 ? '+' : ''}
+                              {row.changePercent.toFixed(0)}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Cash variance trend</h2>
+            {(() => {
+              const trend = shiftVarianceTrend(data);
+              if (trend.rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No closed shifts with counted cash yet.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                    <span className="badge badge-success badge-sm">
+                      exact: {trend.exactCount}
+                    </span>
+                    <span className="badge badge-warning badge-sm">
+                      over: {trend.overCount}
+                    </span>
+                    <span className="badge badge-error badge-sm">
+                      under: {trend.underCount}
+                    </span>
+                    <span className="badge badge-ghost badge-sm font-mono">
+                      net {trend.totalVariance >= 0 ? '+' : ''}
+                      {formatVnd(trend.totalVariance)}
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-1">
+                    {trend.rows.slice(-8).map((row) => (
+                      <div
+                        key={row.shiftId}
+                        className="flex justify-between text-xs">
+                        <span>
+                          {row.label}{' '}
+                          <span className="text-base-content/45">
+                            {row.cashier}
+                          </span>
+                        </span>
+                        <span
+                          className={cx(
+                            'font-mono font-bold',
+                            row.variance === 0
+                              ? 'text-base-content/50'
+                              : row.variance > 0
+                                ? 'text-warning'
+                                : 'text-error'
+                          )}>
+                          {row.variance >= 0 ? '+' : ''}
+                          {formatVnd(row.variance)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
               );
             })()}
           </Card>
