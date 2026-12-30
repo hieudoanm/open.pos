@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { usePos } from './usePos';
+import { calculateOrderTotals } from './pos';
 
 async function setup() {
   const view = renderHook(() => usePos());
@@ -1294,5 +1295,179 @@ describe('kitchen timestamps', () => {
     expect(line.status).toBe('ready');
     expect(line.readyAt).toBeTruthy();
     expect(line.sentAt).toBeTruthy();
+  });
+});
+
+describe('cash events and refunds', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  async function completedTakeaway(result: {
+    current: ReturnType<typeof usePos>;
+  }) {
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => result.current.addLine(orderId, 'menu-flan', 2, []));
+    act(() => result.current.sendOrder(orderId));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0]!.id;
+    for (let step = 0; step < 3; step += 1) {
+      act(() => result.current.advanceLine(orderId, lineId));
+    }
+    const totals = calculateOrderTotals(
+      result.current.data.orders.find((order) => order.id === orderId)!
+    );
+    act(() => result.current.addPayment(orderId, 'cash', totals.total));
+    act(() => result.current.closeOrder(orderId, 0));
+    return { orderId, lineId };
+  }
+
+  it('records cash events only on open shifts', async () => {
+    const { result } = await setup();
+    const shift = result.current.data.shifts.find(
+      (candidate) => candidate.status === 'open'
+    )!;
+    expect(() =>
+      act(() =>
+        result.current.recordCashEvent({
+          shiftId: shift.id,
+          type: 'payOut',
+          amount: 0,
+          note: '',
+        })
+      )
+    ).toThrow('Amount must be positive.');
+    act(() =>
+      result.current.recordCashEvent({
+        shiftId: shift.id,
+        type: 'payOut',
+        amount: 50_000,
+        note: 'supplier COD',
+      })
+    );
+    expect(
+      result.current.data.cashEvents?.some(
+        (event) => event.note === 'supplier COD'
+      )
+    ).toBe(true);
+    expect(() =>
+      act(() =>
+        result.current.recordCashEvent({
+          shiftId: 'missing',
+          type: 'payIn',
+          amount: 1,
+          note: '',
+        })
+      )
+    ).toThrow('Shift not found.');
+    act(() => result.current.closeShift(shift.id, 1000));
+    expect(() =>
+      act(() =>
+        result.current.recordCashEvent({
+          shiftId: shift.id,
+          type: 'payIn',
+          amount: 1,
+          note: '',
+        })
+      )
+    ).toThrow('open shift');
+  });
+
+  it('refunds part of a completed order with restock and negative payment', async () => {
+    const { result } = await setup();
+    const { orderId, lineId } = await completedTakeaway(result);
+    const order = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    const condensedBefore = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-condensed-milk'
+    )!.onHand;
+
+    // over-refund rejected
+    expect(() =>
+      act(() =>
+        result.current.refundOrder({
+          orderId,
+          lines: [{ lineId, quantity: 3 }],
+          method: 'cash',
+          note: '',
+        })
+      )
+    ).toThrow(/refundable/);
+
+    // refund one of two flans
+    act(() =>
+      result.current.refundOrder({
+        orderId,
+        lines: [{ lineId, quantity: 1 }],
+        method: 'cash',
+        note: 'customer complaint',
+      })
+    );
+    const refunded = result.current.data.orders.find(
+      (candidate) => candidate.id === orderId
+    )!;
+    expect(refunded.refunds).toHaveLength(1);
+    const refund = refunded.refunds![0]!;
+    // one of two units → half the order total (single-line order)
+    const totals = calculateOrderTotals(order);
+    expect(refund.amount).toBe(Math.round(totals.total / 2));
+    const negativePayment = refunded.payments.find(
+      (payment) => payment.amount < 0
+    );
+    expect(negativePayment?.amount).toBe(-refund.amount);
+    expect(negativePayment?.method).toBe('cash');
+    // restock: flan recipe uses condensed milk per unit
+    const condensedAfter = result.current.data.ingredients.find(
+      (ingredient) => ingredient.id === 'ing-condensed-milk'
+    )!.onHand;
+    expect(condensedAfter).toBeGreaterThan(condensedBefore);
+    const movement = result.current.data.stockMovements[0]!;
+    expect(movement.note).toContain('Refund restock');
+    // second refund of remaining unit still possible, third rejected
+    act(() =>
+      result.current.refundOrder({
+        orderId,
+        lines: [{ lineId, quantity: 1 }],
+        method: 'card',
+        note: '',
+      })
+    );
+    expect(() =>
+      act(() =>
+        result.current.refundOrder({
+          orderId,
+          lines: [{ lineId, quantity: 1 }],
+          method: 'cash',
+          note: '',
+        })
+      )
+    ).toThrow(/refundable|Choose at least one/);
+  });
+
+  it('rejects refunds on open orders', async () => {
+    const { result } = await setup();
+    let orderId = '';
+    act(() => {
+      orderId = result.current.createOrder({ channel: 'takeaway' });
+    });
+    act(() => result.current.addLine(orderId, 'menu-flan', 1, []));
+    const lineId = result.current.data.orders.find(
+      (order) => order.id === orderId
+    )!.lines[0]!.id;
+    expect(() =>
+      act(() =>
+        result.current.refundOrder({
+          orderId,
+          lines: [{ lineId, quantity: 1 }],
+          method: 'cash',
+          note: '',
+        })
+      )
+    ).toThrow('Only completed orders can be refunded.');
   });
 });

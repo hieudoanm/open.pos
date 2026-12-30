@@ -51,6 +51,10 @@
     partial receiving, weighted-average costing)
 23. ~~shift Z-reports~~ (done: printable reconciliation with cash variance)
 24. ~~kitchen prep-time analytics~~ (done: sent-to-ready averages per station)
+25. ~~shift cash events~~ (done: pay-ins/pay-outs in Z-report reconciliation)
+26. ~~order refunds~~ (done: proportional money-back, negative tenders,
+    recipe restock, loyalty reversal)
+27. ~~low-stock purchasing~~ (done: one-click draft lines from reorder alerts)
 
 ## Next vertical slices
 

@@ -114,6 +114,7 @@ export interface Order {
   serviceChargeRate: number;
   serviceChargeByChannel?: ServiceChargeByChannel;
   payments: Payment[];
+  refunds?: Refund[];
   appliedPromotions?: AppliedPromotion[];
   staffId?: string;
   cancelReason?: string;
@@ -236,6 +237,7 @@ export interface WorkspaceData {
   staff?: StaffMember[];
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
+  cashEvents?: CashEvent[];
 }
 
 export interface Promotion {
@@ -250,6 +252,30 @@ export interface Promotion {
   targetSku?: string;
   buyQuantity?: number;
   getQuantity?: number;
+}
+
+export interface CashEvent {
+  id: string;
+  shiftId: string;
+  type: 'payIn' | 'payOut';
+  amount: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface RefundLine {
+  lineId: string;
+  quantity: number;
+  amount: number;
+}
+
+export interface Refund {
+  id: string;
+  lines: RefundLine[];
+  method: PaymentMethod;
+  amount: number;
+  note: string;
+  createdAt: string;
 }
 
 export interface Supplier {

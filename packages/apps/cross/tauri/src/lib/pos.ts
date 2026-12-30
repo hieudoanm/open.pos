@@ -1,4 +1,5 @@
 import type {
+  CashEvent,
   Ingredient,
   KitchenStation,
   LineStatus,
@@ -323,21 +324,76 @@ export function completedOrdersInShift(orders: Order[], shift: Shift): Order[] {
   });
 }
 
-export function shiftMetrics(orders: Order[], shift: Shift) {
+export function shiftMetrics(
+  orders: Order[],
+  shift: Shift,
+  cashEvents: CashEvent[] = []
+) {
   const completed = completedOrdersInShift(orders, shift);
   const totals = completed.map((order) => calculateOrderTotals(order));
   const grossSales = totals.reduce((sum, total) => sum + total.subtotal, 0);
   const netSales = totals.reduce((sum, total) => sum + total.total, 0);
   const payments = paymentTotals(completed);
+  const events = cashEvents.filter((event) => event.shiftId === shift.id);
+  const payIns = events
+    .filter((event) => event.type === 'payIn')
+    .reduce((sum, event) => sum + event.amount, 0);
+  const payOuts = events
+    .filter((event) => event.type === 'payOut')
+    .reduce((sum, event) => sum + event.amount, 0);
+  const refunds = completed.reduce(
+    (sum, order) =>
+      sum + (order.refunds ?? []).reduce((acc, refund) => acc + refund.amount, 0),
+    0
+  );
   return {
     orderCount: completed.length,
     grossSales,
     netSales,
+    refunds,
+    payIns,
+    payOuts,
     averageTicket:
       completed.length === 0 ? 0 : Math.round(netSales / completed.length),
     payments,
-    expectedCash: shift.openingCash + payments.cash,
+    expectedCash: shift.openingCash + payments.cash + payIns - payOuts,
   };
+}
+
+export function refundedQuantity(line: OrderLine, order: Order): number {
+  return (order.refunds ?? [])
+    .flatMap((refund) => refund.lines)
+    .filter((refundLine) => refundLine.lineId === line.id)
+    .reduce((sum, refundLine) => sum + refundLine.quantity, 0);
+}
+
+export function refundableQuantity(line: OrderLine, order: Order): number {
+  if (line.status === 'cancelled') return 0;
+  return Math.max(0, line.quantity - refundedQuantity(line, order));
+}
+
+export function refundAmountForLines(
+  order: Order,
+  lineQuantities: Array<{ lineId: string; quantity: number }>
+): number {
+  const totals = calculateOrderTotals(order);
+  const activeLines = order.lines.filter(
+    (line) => line.status !== 'cancelled'
+  );
+  const netSum = activeLines.reduce(
+    (sum, line) => sum + calculateLineAmount(line) - lineDiscount(line),
+    0
+  );
+  if (netSum <= 0 || totals.total <= 0) return 0;
+  let amount = 0;
+  for (const entry of lineQuantities) {
+    const line = activeLines.find((candidate) => candidate.id === entry.lineId);
+    if (!line || entry.quantity <= 0) continue;
+    const lineNet = calculateLineAmount(line) - lineDiscount(line);
+    const share = lineNet / netSum;
+    amount += (totals.total * share * entry.quantity) / line.quantity;
+  }
+  return Math.round(amount);
 }
 
 export function salesByChannel(

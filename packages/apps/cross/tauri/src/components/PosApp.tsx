@@ -51,6 +51,8 @@ import {
   paymentTotals,
   prepTimeByStation,
   purchaseOrderOutstanding,
+  refundAmountForLines,
+  refundableQuantity,
   purchaseOrderValue,
   salesByCategory,
   salesByChannel,
@@ -357,6 +359,15 @@ export default function PosApp() {
     Record<string, string>
   >({});
   const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
+  const [refundTargetId, setRefundTargetId] = useState<string | null>(null);
+  const [refundQuantities, setRefundQuantities] = useState<
+    Record<string, string>
+  >({});
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash');
+  const [refundNote, setRefundNote] = useState('');
+  const [cashType, setCashType] = useState<'payIn' | 'payOut'>('payOut');
+  const [cashAmount, setCashAmount] = useState('');
+  const [cashNote, setCashNote] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
   const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy'>('percent');
@@ -608,7 +619,7 @@ export default function PosApp() {
   };
 
   function renderDashboardScreen() {
-    const shift = currentShift ? shiftMetrics(data.orders, currentShift) : null;
+    const shift = currentShift ? shiftMetrics(data.orders, currentShift, data.cashEvents ?? []) : null;
     return (
       <div className="space-y-5">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -2235,6 +2246,17 @@ export default function PosApp() {
                               {order.cancelReason}
                             </div>
                           ) : null}
+                          {(order.refunds ?? []).length > 0 ? (
+                            <div className="text-warning max-w-40 text-xs">
+                              Refunded{' '}
+                              {formatVnd(
+                                (order.refunds ?? []).reduce(
+                                  (sum, refund) => sum + refund.amount,
+                                  0
+                                )
+                              )}
+                            </div>
+                          ) : null}
                         </td>
                         <td>{CHANNEL_LABELS[order.channel]}</td>
                         <td className="font-mono text-xs">
@@ -2256,11 +2278,22 @@ export default function PosApp() {
                         </td>
                         <td className="text-right">
                           {order.status === 'completed' ? (
-                            <button
-                              className="btn btn-ghost btn-xs"
-                              onClick={() => setReceiptOrderId(order.id)}>
-                              <PiReceipt /> Reprint
-                            </button>
+                            <div className="flex justify-end gap-1">
+                              <button
+                                className="btn btn-ghost btn-xs"
+                                onClick={() => setReceiptOrderId(order.id)}>
+                                <PiReceipt /> Reprint
+                              </button>
+                              <button
+                                className="btn btn-ghost btn-xs text-error"
+                                onClick={() => {
+                                  setRefundTargetId(order.id);
+                                  setRefundQuantities({});
+                                  setRefundNote('');
+                                }}>
+                                Refund
+                              </button>
+                            </div>
                           ) : null}
                         </td>
                       </tr>
@@ -3312,7 +3345,40 @@ export default function PosApp() {
             </div>
           </Card>
           <Card>
-            <h2 className="text-lg font-black">New purchase order</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-black">New purchase order</h2>
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                onClick={() => {
+                  const low = lowStockIngredients(data.ingredients);
+                  if (low.length === 0) {
+                    setNotice({
+                      kind: 'error',
+                      text: 'No ingredients are below their reorder point.',
+                    });
+                    return;
+                  }
+                  setPoLines(
+                    low.map((ingredient) => ({
+                      ingredientId: ingredient.id,
+                      quantity: String(
+                        Math.max(
+                          ingredient.reorderPoint * 2 - ingredient.onHand,
+                          ingredient.reorderPoint
+                        )
+                      ),
+                      unitCost: String(ingredient.unitCost),
+                    }))
+                  );
+                  setNotice({
+                    kind: 'success',
+                    text: `Drafted lines for ${low.length} low-stock ingredient(s).`,
+                  });
+                }}>
+                Draft from low stock
+              </button>
+            </div>
             <form className="mt-4 space-y-3" onSubmit={submitPurchaseOrder}>
               <select
                 className="select select-bordered select-sm w-full"
@@ -3603,7 +3669,7 @@ export default function PosApp() {
   }
 
   function renderReportsScreen() {
-    const shift = currentShift ? shiftMetrics(data.orders, currentShift) : null;
+    const shift = currentShift ? shiftMetrics(data.orders, currentShift, data.cashEvents ?? []) : null;
     const channels = salesByChannel(data.orders);
     const categories = salesByCategory(data.orders, data.menuItems);
     const topItems = topMenuItems(data.orders);
@@ -3786,6 +3852,99 @@ export default function PosApp() {
             )}
           </Card>
         </div>
+        <Card>
+          <h2 className="text-lg font-black">Cash pay-ins & pay-outs</h2>
+          {currentShift ? (
+            <>
+              <form
+                className="mt-4 grid gap-2 sm:grid-cols-[110px_120px_1fr_auto]"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  run(
+                    () =>
+                      pos.recordCashEvent({
+                        shiftId: currentShift.id,
+                        type: cashType,
+                        amount: Number(cashAmount),
+                        note: cashNote,
+                      }),
+                    cashType === 'payIn' ? 'Pay-in recorded.' : 'Pay-out recorded.'
+                  );
+                  setCashAmount('');
+                  setCashNote('');
+                }}>
+                <select
+                  className="select select-bordered select-sm"
+                  aria-label="Cash event type"
+                  value={cashType}
+                  onChange={(event) =>
+                    setCashType(event.target.value as 'payIn' | 'payOut')
+                  }>
+                  <option value="payOut">Pay-out</option>
+                  <option value="payIn">Pay-in</option>
+                </select>
+                <input
+                  className="input input-bordered input-sm"
+                  type="number"
+                  min="0"
+                  placeholder="Amount"
+                  value={cashAmount}
+                  onChange={(event) => setCashAmount(event.target.value)}
+                />
+                <input
+                  className="input input-bordered input-sm"
+                  placeholder="Reason (e.g. supplier COD, float top-up)"
+                  value={cashNote}
+                  onChange={(event) => setCashNote(event.target.value)}
+                />
+                <button className="btn btn-primary btn-sm" type="submit">
+                  Record
+                </button>
+              </form>
+              <div className="mt-3 space-y-1">
+                {(data.cashEvents ?? [])
+                  .filter((event) => event.shiftId === currentShift.id)
+                  .slice(0, 8)
+                  .map((event) => (
+                    <div
+                      key={event.id}
+                      className="flex items-center justify-between text-sm">
+                      <span>
+                        <span
+                          className={cx(
+                            'badge badge-xs mr-2',
+                            event.type === 'payIn'
+                              ? 'badge-success'
+                              : 'badge-warning'
+                          )}>
+                          {event.type === 'payIn' ? 'in' : 'out'}
+                        </span>
+                        {event.note || '—'}
+                        <span className="text-base-content/40 ml-2 text-xs">
+                          {formatTime(event.createdAt)}
+                        </span>
+                      </span>
+                      <span className="font-mono">
+                        {event.type === 'payIn' ? '+' : '−'}
+                        {formatVnd(event.amount)}
+                      </span>
+                    </div>
+                  ))}
+                {(data.cashEvents ?? []).filter(
+                  (event) => event.shiftId === currentShift.id
+                ).length === 0 ? (
+                  <p className="text-base-content/45 text-sm">
+                    No cash events recorded this shift.
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <p className="text-base-content/50 mt-4 text-sm">
+              Open a shift to record pay-ins and pay-outs.
+            </p>
+          )}
+        </Card>
         <div className="grid gap-5 lg:grid-cols-2">
           <Card>
             <h2 className="text-lg font-black">Open shift</h2>
@@ -4447,13 +4606,135 @@ export default function PosApp() {
           </nav>
         </div>
       ) : null}
+      {refundTargetId
+        ? (() => {
+            const order = data.orders.find(
+              (candidate) => candidate.id === refundTargetId
+            );
+            if (!order) return null;
+            const refundableLines = order.lines.filter(
+              (line) => refundableQuantity(line, order) > 0
+            );
+            const requested = refundableLines
+              .map((line) => ({
+                lineId: line.id,
+                quantity: Number(refundQuantities[line.id] ?? 0),
+              }))
+              .filter((entry) => entry.quantity > 0);
+            const amount = refundAmountForLines(order, requested);
+            return (
+              <div className="fixed inset-0 z-50 grid place-items-center p-4">
+                <button
+                  className="absolute inset-0 bg-black/35"
+                  aria-label="Close refund"
+                  onClick={() => setRefundTargetId(null)}
+                />
+                <div className="card bg-base-100 border-base-300 relative max-h-[90dvh] w-full max-w-md overflow-y-auto border shadow-2xl">
+                  <div className="card-body">
+                    <h2 className="text-lg font-black">
+                      Refund {order.number}
+                    </h2>
+                    <p className="text-base-content/50 text-xs">
+                      Choose quantities to refund. Inventory is restocked from
+                      recipes and the payment is recorded as a negative
+                      tender.
+                    </p>
+                    {refundableLines.length === 0 ? (
+                      <p className="text-base-content/50 mt-4 text-sm">
+                        Nothing remains refundable on this check.
+                      </p>
+                    ) : (
+                      <form
+                        className="mt-4 space-y-3"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          run(
+                            () =>
+                              pos.refundOrder({
+                                orderId: order.id,
+                                lines: requested,
+                                method: refundMethod,
+                                note: refundNote,
+                              }),
+                            `Refunded ${formatVnd(amount)}.`
+                          );
+                          setRefundTargetId(null);
+                        }}>
+                        {refundableLines.map((line) => {
+                          const max = refundableQuantity(line, order);
+                          return (
+                            <div
+                              key={line.id}
+                              className="grid grid-cols-[1fr_96px] items-center gap-2">
+                              <span className="text-sm">
+                                {line.name}
+                                <span className="text-base-content/40 ml-2 text-xs">
+                                  {max} refundable
+                                </span>
+                              </span>
+                              <input
+                                className="input input-bordered input-xs"
+                                type="number"
+                                min="0"
+                                max={max}
+                                aria-label={`Refund quantity for ${line.name}`}
+                                placeholder="0"
+                                value={refundQuantities[line.id] ?? ''}
+                                onChange={(event) =>
+                                  setRefundQuantities((current) => ({
+                                    ...current,
+                                    [line.id]: event.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                          );
+                        })}
+                        <select
+                          className="select select-bordered select-sm w-full"
+                          aria-label="Refund payment method"
+                          value={refundMethod}
+                          onChange={(event) =>
+                            setRefundMethod(
+                              event.target.value as PaymentMethod
+                            )
+                          }>
+                          <option value="cash">Cash</option>
+                          <option value="card">Card</option>
+                          <option value="bankTransfer">Bank transfer</option>
+                          <option value="eWallet">E-wallet</option>
+                        </select>
+                        <input
+                          className="input input-bordered input-sm w-full"
+                          placeholder="Refund reason"
+                          value={refundNote}
+                          onChange={(event) => setRefundNote(event.target.value)}
+                        />
+                        <div className="flex items-center justify-between text-sm font-bold">
+                          <span>Refund amount</span>
+                          <span className="font-mono">{formatVnd(amount)}</span>
+                        </div>
+                        <button
+                          className="btn btn-error btn-sm w-full"
+                          type="submit"
+                          disabled={amount <= 0}>
+                          Confirm refund
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {zReportShiftId
         ? (() => {
             const shift = data.shifts.find(
               (candidate) => candidate.id === zReportShiftId
             );
             if (!shift) return null;
-            const metrics = shiftMetrics(data.orders, shift);
+            const metrics = shiftMetrics(data.orders, shift, data.cashEvents ?? []);
             const variance =
               shift.closingCash != null
                 ? shift.closingCash - metrics.expectedCash
@@ -4501,6 +4782,30 @@ export default function PosApp() {
                           {formatVnd(metrics.netSales)}
                         </span>
                       </div>
+                      {metrics.refunds > 0 ? (
+                        <div className="flex justify-between text-error">
+                          <span>Refunded</span>
+                          <span className="font-mono">
+                            −{formatVnd(metrics.refunds)}
+                          </span>
+                        </div>
+                      ) : null}
+                      {metrics.payIns > 0 ? (
+                        <div className="flex justify-between">
+                          <span>Cash pay-ins</span>
+                          <span className="font-mono">
+                            +{formatVnd(metrics.payIns)}
+                          </span>
+                        </div>
+                      ) : null}
+                      {metrics.payOuts > 0 ? (
+                        <div className="flex justify-between">
+                          <span>Cash pay-outs</span>
+                          <span className="font-mono">
+                            −{formatVnd(metrics.payOuts)}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between">
                         <span>Average ticket</span>
                         <span className="font-mono">

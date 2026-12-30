@@ -8,6 +8,8 @@ import {
   canCancelLine,
   deriveOrderStatus,
   derivePurchaseOrderStatus,
+  refundAmountForLines,
+  refundableQuantity,
   isWorkspaceData,
   loyaltyPointsForTotal,
   makeId,
@@ -25,6 +27,7 @@ import {
 } from './pos';
 import { createSeedWorkspace } from './seed';
 import type {
+  CashEvent,
   Category,
   Customer,
   Promotion,
@@ -44,6 +47,7 @@ import type {
   Payment,
   PaymentMethod,
   PurchaseOrder,
+  Refund,
   Reservation,
   StockMovement,
   Supplier,
@@ -176,6 +180,18 @@ export interface PosState {
     receipts: Array<{ ingredientId: string; quantity: number }>
   ) => void;
   cancelPurchaseOrder: (purchaseOrderId: string) => void;
+  recordCashEvent: (input: {
+    shiftId: string;
+    type: 'payIn' | 'payOut';
+    amount: number;
+    note: string;
+  }) => void;
+  refundOrder: (input: {
+    orderId: string;
+    lines: Array<{ lineId: string; quantity: number }>;
+    method: PaymentMethod;
+    note: string;
+  }) => void;
   recordWaste: (ingredientId: string, quantity: number, note: string) => void;
   createModifierGroup: (input: {
     name: string;
@@ -1461,6 +1477,153 @@ export function usePos(): PosState {
     });
   }, []);
 
+  const recordCashEvent = useCallback(
+    (input: {
+      shiftId: string;
+      type: 'payIn' | 'payOut';
+      amount: number;
+      note: string;
+    }) => {
+      const shift = data.shifts.find((candidate) => candidate.id === input.shiftId);
+      if (!shift) throw new Error('Shift not found.');
+      if (shift.status !== 'open') {
+        throw new Error('Cash events can only be recorded on an open shift.');
+      }
+      if (!Number.isFinite(input.amount) || input.amount <= 0) {
+        throw new Error('Amount must be positive.');
+      }
+      const event: CashEvent = {
+        id: makeId('cash'),
+        shiftId: input.shiftId,
+        type: input.type,
+        amount: Math.round(input.amount),
+        note: input.note.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        cashEvents: [event, ...(current.cashEvents ?? [])],
+      }));
+    },
+    [data.shifts]
+  );
+
+  const refundOrder = useCallback(
+    (input: {
+      orderId: string;
+      lines: Array<{ lineId: string; quantity: number }>;
+      method: PaymentMethod;
+      note: string;
+    }) => {
+      const order = data.orders.find(
+        (candidate) => candidate.id === input.orderId
+      );
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'completed') {
+        throw new Error('Only completed orders can be refunded.');
+      }
+      const requested = input.lines.filter((entry) => entry.quantity > 0);
+      if (requested.length === 0) {
+        throw new Error('Choose at least one line to refund.');
+      }
+      for (const entry of requested) {
+        const line = order.lines.find(
+          (candidate) => candidate.id === entry.lineId
+        );
+        if (!line) throw new Error('Refund references an unknown line.');
+        if (!Number.isInteger(entry.quantity) || entry.quantity <= 0) {
+          throw new Error(`${line.name}: refund quantity must be a positive whole number.`);
+        }
+        const refundable = refundableQuantity(line, order);
+        if (entry.quantity > refundable) {
+          throw new Error(
+            `${line.name}: only ${refundable} unit(s) remain refundable.`
+          );
+        }
+      }
+      const amount = refundAmountForLines(order, requested);
+      if (amount <= 0) throw new Error('Nothing payable remains to refund.');
+      const now = new Date().toISOString();
+      const refund: Refund = {
+        id: makeId('refund'),
+        lines: requested.map((entry) => ({
+          lineId: entry.lineId,
+          quantity: entry.quantity,
+          amount: 0,
+        })),
+        method: input.method,
+        amount,
+        note: input.note.trim(),
+        createdAt: now,
+      };
+      const payment: Payment = {
+        id: makeId('payment'),
+        method: input.method,
+        amount: -amount,
+        tenderedAt: now,
+      };
+      setData((current) => {
+        const movements: StockMovement[] = [];
+        const usage = new Map<string, number>();
+        for (const entry of requested) {
+          const line = order.lines.find(
+            (candidate) => candidate.id === entry.lineId
+          );
+          if (!line) continue;
+          const menuItem = current.menuItems.find(
+            (candidate) => candidate.id === line.menuItemId
+          );
+          for (const recipeLine of menuItem?.recipe ?? []) {
+            usage.set(
+              recipeLine.ingredientId,
+              (usage.get(recipeLine.ingredientId) ?? 0) +
+                recipeLine.quantity * entry.quantity
+            );
+          }
+        }
+        const nextIngredients = current.ingredients.map((ingredient) => {
+          const restock = usage.get(ingredient.id);
+          if (!restock) return ingredient;
+          movements.push({
+            id: makeId('move'),
+            ingredientId: ingredient.id,
+            type: 'adjustment',
+            quantity: restock,
+            reference: order.number,
+            note: `Refund restock from ${order.number}`,
+            createdAt: now,
+          });
+          return { ...ingredient, onHand: ingredient.onHand + restock };
+        });
+        const nextOrders = current.orders.map((candidate) => {
+          if (candidate.id !== input.orderId) return candidate;
+          return {
+            ...candidate,
+            refunds: [...(candidate.refunds ?? []), refund],
+            payments: [...candidate.payments, payment],
+          };
+        });
+        const pointsLost = loyaltyPointsForTotal(amount);
+        const nextCustomers = current.customers.map((customer) => {
+          if (customer.id !== order.customerId) return customer;
+          return {
+            ...customer,
+            totalSpend: Math.max(0, customer.totalSpend - amount),
+            points: Math.max(0, customer.points - pointsLost),
+          };
+        });
+        return {
+          ...current,
+          orders: nextOrders,
+          customers: nextCustomers,
+          ingredients: nextIngredients,
+          stockMovements: [...movements.reverse(), ...current.stockMovements],
+        };
+      });
+    },
+    [data.orders]
+  );
+
   const recordWaste = useCallback(
     (ingredientId: string, quantity: number, note: string) => {
       const ingredient = data.ingredients.find(
@@ -1868,6 +2031,8 @@ export function usePos(): PosState {
     sendPurchaseOrder,
     receivePurchaseOrder,
     cancelPurchaseOrder,
+    recordCashEvent,
+    refundOrder,
     createCustomer,
     createCategory,
     createMenuItem,

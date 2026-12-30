@@ -32,6 +32,8 @@ import {
   usageMovements,
   validateOrder,
   prepTimeByStation,
+  refundAmountForLines,
+  refundableQuantity,
   derivePurchaseOrderStatus,
   purchaseOrderOutstanding,
   purchaseOrderValue,
@@ -766,5 +768,102 @@ describe('prep time analytics', () => {
     expect(hot?.averageMinutes).toBe(15);
     expect(hot?.count).toBe(2);
     expect(rows.find((row) => row.station === 'bar')).toBeUndefined();
+  });
+});
+
+describe('refund math and cash-aware shift metrics', () => {
+  it('allocates refund amounts proportionally to what was paid', () => {
+    const order = {
+      id: 'o1',
+      number: 'POS-9',
+      channel: 'takeaway' as const,
+      status: 'completed' as const,
+      lines: [
+        {
+          id: 'l1',
+          menuItemId: 'm1',
+          name: 'Flan',
+          station: 'coldKitchen' as const,
+          quantity: 2,
+          unitPrice: 10_000,
+          vatRate: 0.1,
+          modifiers: [],
+          note: '',
+          status: 'served' as const,
+        },
+      ],
+      discountAmount: 0,
+      serviceChargeRate: 0,
+      payments: [],
+      openedAt: '2027-01-01T10:00:00.000Z',
+    };
+    // gross 20.000 + vat 2.000 = 22.000; one unit refunded → 11.000
+    expect(refundAmountForLines(order, [{ lineId: 'l1', quantity: 1 }])).toBe(
+      11_000
+    );
+    expect(refundAmountForLines(order, [{ lineId: 'l1', quantity: 2 }])).toBe(
+      22_000
+    );
+    expect(refundAmountForLines(order, [{ lineId: 'l1', quantity: 0 }])).toBe(
+      0
+    );
+    expect(refundableQuantity(order.lines[0]!, order)).toBe(2);
+    const withRefund = {
+      ...order,
+      refunds: [
+        {
+          id: 'r1',
+          lines: [{ lineId: 'l1', quantity: 1, amount: 11_000 }],
+          method: 'cash' as const,
+          amount: 11_000,
+          note: '',
+          createdAt: '2027-01-01T11:00:00.000Z',
+        },
+      ],
+    };
+    expect(refundableQuantity(order.lines[0]!, withRefund)).toBe(1);
+    const cancelledLine = { ...order.lines[0]!, status: 'cancelled' as const };
+    expect(refundableQuantity(cancelledLine, order)).toBe(0);
+  });
+
+  it('includes pay-ins, pay-outs and refunds in shift metrics', () => {
+    const shift = {
+      id: 'shift-x',
+      label: 'Test',
+      cashier: 'A',
+      openedAt: '2027-01-01T08:00:00.000Z',
+      openingCash: 100_000,
+      status: 'open' as const,
+    };
+    const metrics = shiftMetrics([], shift, [
+      {
+        id: 'c1',
+        shiftId: 'shift-x',
+        type: 'payOut',
+        amount: 30_000,
+        note: '',
+        createdAt: '2027-01-01T09:00:00.000Z',
+      },
+      {
+        id: 'c2',
+        shiftId: 'shift-x',
+        type: 'payIn',
+        amount: 10_000,
+        note: '',
+        createdAt: '2027-01-01T09:30:00.000Z',
+      },
+      {
+        id: 'c3',
+        shiftId: 'other-shift',
+        type: 'payIn',
+        amount: 999_999,
+        note: '',
+        createdAt: '2027-01-01T09:30:00.000Z',
+      },
+    ]);
+    expect(metrics.expectedCash).toBe(80_000);
+    expect(metrics.payIns).toBe(10_000);
+    expect(metrics.payOuts).toBe(30_000);
+    expect(metrics.refunds).toBe(0);
   });
 });
