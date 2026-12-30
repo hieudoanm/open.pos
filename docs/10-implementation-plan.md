@@ -79,6 +79,9 @@
 49. ~~print stylesheet~~ (done: receipts, tickets and Z-reports print clean)
 50. ~~kitchen audio alerts~~ (done: optional sound on new tickets)
 51. ~~order repetition~~ (done: repeat past orders into fresh checks)
+52. ~~table turn time~~ (done: occupancy durations and per-table averages)
+53. ~~staff performance~~ (done: per-operator checks, items and net sales)
+54. ~~sold-out toggles~~ (done: 86'd items hidden from sale instantly)
 
 ## Next vertical slices
 

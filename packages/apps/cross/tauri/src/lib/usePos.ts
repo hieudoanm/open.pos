@@ -179,6 +179,7 @@ export interface PosState {
     modifierGroupIds: string[];
     recipe: RecipeLine[];
   }) => string;
+  toggleSoldOut: (itemId: string) => void;
   updateMenuItem: (
     itemId: string,
     patch: Partial<
@@ -1128,7 +1129,7 @@ export function usePos(): PosState {
       }));
       return promotion.id;
     },
-    [data.menuItems]
+    [data.menuItems, data.categories]
   );
 
   const togglePromotion = useCallback((promotionId: string) => {
@@ -1656,6 +1657,15 @@ export function usePos(): PosState {
     [data.menuItems]
   );
 
+  const toggleSoldOut = useCallback((itemId: string) => {
+    setData((current) => ({
+      ...current,
+      menuItems: current.menuItems.map((item) =>
+        item.id === itemId ? { ...item, soldOut: !item.soldOut } : item
+      ),
+    }));
+  }, []);
+
   const updateMenuItem = useCallback(
     (
       itemId: string,
@@ -1670,6 +1680,7 @@ export function usePos(): PosState {
           | 'active'
           | 'availableFrom'
           | 'availableTo'
+          | 'soldOut'
         >
       >
     ) => {
@@ -2587,6 +2598,7 @@ export function usePos(): PosState {
     createCategory,
     createMenuItem,
     updateMenuItem,
+    toggleSoldOut,
     createTable,
     recordWaste,
     countStock,

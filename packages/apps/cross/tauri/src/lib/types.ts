@@ -47,6 +47,7 @@ export interface RecipeLine {
 }
 
 export interface MenuItem {
+  soldOut?: boolean;
   id: string;
   sku: string;
   name: string;

@@ -18,6 +18,7 @@ import type {
   StockMovement,
   Supplier,
   StockShortage,
+  StaffMember,
   WorkspaceData,
 } from './types';
 
@@ -995,7 +996,7 @@ export function withinTimeWindow(
 }
 
 export function isItemAvailableAt(item: MenuItem, date: Date): boolean {
-  if (!item.active) return false;
+  if (!item.active || item.soldOut) return false;
   return withinTimeWindow(item.availableFrom, item.availableTo, date);
 }
 
@@ -1218,4 +1219,83 @@ export function movementsReportCsv(data: WorkspaceData): string {
       movement.note,
     ]),
   ]);
+}
+
+export interface TableTurnRow {
+  tableId: string;
+  turns: number;
+  averageMinutes: number;
+}
+
+export function tableTurnReport(orders: Order[]): {
+  rows: TableTurnRow[];
+  overallAverageMinutes: number;
+} {
+  const byTable = new Map<string, { total: number; count: number }>();
+  for (const order of orders) {
+    if (order.status !== 'completed' || !order.tableId || !order.closedAt) {
+      continue;
+    }
+    const minutes =
+      (new Date(order.closedAt).getTime() -
+        new Date(order.openedAt).getTime()) /
+      60000;
+    if (minutes < 0) continue;
+    const entry = byTable.get(order.tableId) ?? { total: 0, count: 0 };
+    entry.total += minutes;
+    entry.count += 1;
+    byTable.set(order.tableId, entry);
+  }
+  const rows = [...byTable.entries()]
+    .map(([tableId, entry]) => ({
+      tableId,
+      turns: entry.count,
+      averageMinutes: Math.round(entry.total / entry.count),
+    }))
+    .sort((a, b) => b.turns - a.turns);
+  const totalMinutes = rows.reduce(
+    (sum, row) => sum + row.averageMinutes * row.turns,
+    0
+  );
+  const totalTurns = rows.reduce((sum, row) => sum + row.turns, 0);
+  return {
+    rows,
+    overallAverageMinutes:
+      totalTurns === 0 ? 0 : Math.round(totalMinutes / totalTurns),
+  };
+}
+
+export interface StaffPerformanceRow {
+  staffId: string;
+  orders: number;
+  items: number;
+  netSales: number;
+}
+
+export function staffPerformance(
+  orders: Order[],
+  staff: StaffMember[]
+): StaffPerformanceRow[] {
+  const rows = new Map<string, StaffPerformanceRow>();
+  for (const member of staff) {
+    rows.set(member.id, { staffId: member.id, orders: 0, items: 0, netSales: 0 });
+  }
+  for (const order of orders) {
+    if (order.status !== 'completed' || !order.staffId) continue;
+    const row = rows.get(order.staffId) ?? {
+      staffId: order.staffId,
+      orders: 0,
+      items: 0,
+      netSales: 0,
+    };
+    row.orders += 1;
+    row.items += order.lines
+      .filter((line) => line.status !== 'cancelled')
+      .reduce((sum, line) => sum + line.quantity, 0);
+    row.netSales += calculateOrderTotals(order).total;
+    rows.set(order.staffId, row);
+  }
+  return [...rows.values()]
+    .filter((row) => row.orders > 0)
+    .sort((a, b) => b.netSales - a.netSales);
 }

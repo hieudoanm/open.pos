@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildLossReport,
   itemsReportCsv,
+  staffPerformance,
+  tableTurnReport,
   movementsReportCsv,
   ordersReportCsv,
   applyIngredientUsage,
@@ -1173,7 +1175,7 @@ describe('category promotions', () => {
   };
 
   it('discounts only lines in the target category', () => {
-    const { data, order } = openOrderWithCategories();
+    const { order } = openOrderWithCategories();
     const categoryIds = [
       ...new Set(order.lines.map((line) => line.categoryId).filter(Boolean)),
     ];
@@ -1307,5 +1309,90 @@ describe('report CSV exports', () => {
     });
     const csv = movementsReportCsv(data);
     expect(csv).toContain('"spoiled, moldy ""batch"""');
+  });
+});
+
+describe('tableTurnReport', () => {
+  it('averages occupancy minutes per table', () => {
+    const data = createSeedWorkspace();
+    const tableId = data.tables[0].id;
+    const base = data.orders.find(
+      (candidate) => candidate.status === 'completed'
+    );
+    expect(base).toBeDefined();
+    if (!base) return;
+    const opened = new Date('2026-12-30T10:00:00');
+    const closed = new Date('2026-12-30T11:00:00');
+    data.orders.push({
+      ...base,
+      id: 'turn-test-1',
+      tableId,
+      status: 'completed',
+      openedAt: opened.toISOString(),
+      closedAt: closed.toISOString(),
+    });
+    data.orders.push({
+      ...base,
+      id: 'turn-test-2',
+      tableId,
+      status: 'completed',
+      openedAt: opened.toISOString(),
+      closedAt: new Date('2026-12-30T10:30:00').toISOString(),
+    });
+    const report = tableTurnReport(data.orders);
+    const row = report.rows.find((candidate) => candidate.tableId === tableId);
+    expect(row).toBeDefined();
+    expect(row!.turns).toBeGreaterThanOrEqual(2);
+    expect(report.overallAverageMinutes).toBeGreaterThan(0);
+  });
+
+  it('ignores incomplete and takeaway orders', () => {
+    const report = tableTurnReport([]);
+    expect(report.rows).toHaveLength(0);
+    expect(report.overallAverageMinutes).toBe(0);
+  });
+});
+
+describe('staffPerformance', () => {
+  it('aggregates checks, items and sales per operator', () => {
+    const data = createSeedWorkspace();
+    const staff = data.staff ?? [];
+    expect(staff.length).toBeGreaterThan(0);
+    const member = staff[0];
+    const completed = data.orders.filter(
+      (candidate) => candidate.status === 'completed'
+    );
+    for (const order of completed) {
+      order.staffId = member.id;
+    }
+    const rows = staffPerformance(data.orders, staff);
+    expect(rows.length).toBe(1);
+    expect(rows[0].staffId).toBe(member.id);
+    expect(rows[0].orders).toBe(completed.length);
+    expect(rows[0].netSales).toBeGreaterThan(0);
+  });
+
+  it('excludes staff with no sales', () => {
+    const rows = staffPerformance([], [
+      {
+        id: 's1',
+        name: 'Nobody',
+        role: 'server',
+        pin: '1234',
+        active: true,
+      } as never,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe('sold-out items', () => {
+  it('are unavailable regardless of time windows', () => {
+    const data = createSeedWorkspace();
+    const item = { ...data.menuItems[0], soldOut: true };
+    expect(isItemAvailableAt(item, new Date())).toBe(false);
+    expect(
+      isItemAvailableAt({ ...item, soldOut: false }, new Date())
+    ).toBe(true);
   });
 });

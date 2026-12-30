@@ -35,6 +35,8 @@ import {
 
 import {
   buildLossReport,
+  staffPerformance,
+  tableTurnReport,
   itemsReportCsv,
   movementsReportCsv,
   ordersReportCsv,
@@ -2541,8 +2543,29 @@ const activeTicketCount = data.orders.reduce(
                         )}>
                         {item.active ? 'active' : 'inactive'}
                       </span>
+                      {item.soldOut ? (
+                        <span className="badge badge-sm badge-error ml-1">
+                          86&apos;d
+                        </span>
+                      ) : null}
                     </td>
                     <td className="text-right">
+                      <button
+                        className={cx(
+                          'btn btn-xs mr-1',
+                          item.soldOut ? 'btn-error btn-outline' : 'btn-ghost'
+                        )}
+                        aria-label={`Toggle sold out for ${item.name}`}
+                        onClick={() =>
+                          run(
+                            () => pos.toggleSoldOut(item.id),
+                            item.soldOut
+                              ? `${item.name} back on sale.`
+                              : `${item.name} marked 86 out.`
+                          )
+                        }>
+                        {item.soldOut ? 'Un-86' : '86'}
+                      </button>
                       <button
                         className="btn btn-ghost btn-xs"
                         onClick={() =>
@@ -3125,6 +3148,17 @@ const activeTicketCount = data.orders.reduce(
                       <p className="text-base-content/50">
                         {order.lines.length} item lines ·{' '}
                         {formatVnd(calculateOrderTotals(order).total)}
+                      </p>
+                      <p className="text-warning/80 mt-0.5 text-xs font-bold">
+                        occupied{' '}
+                        {Math.max(
+                          1,
+                          Math.round(
+                            (Date.now() - new Date(order.openedAt).getTime()) /
+                              60000
+                          )
+                        )}{' '}
+                        min
                       </p>
                     </>
                   ) : (
@@ -4726,6 +4760,98 @@ const activeTicketCount = data.orders.reduce(
             );
           })()}
         </Card>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card>
+            <h2 className="text-lg font-black">Table turn time</h2>
+            {(() => {
+              const turns = tableTurnReport(data.orders);
+              if (turns.rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed dine-in checks yet.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <div className="mt-3 flex items-center justify-between text-sm">
+                    <span className="text-base-content/55">
+                      Average turn across the floor
+                    </span>
+                    <span className="font-mono font-bold">
+                      {turns.overallAverageMinutes} min
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-1">
+                    {turns.rows.slice(0, 8).map((row) => (
+                      <div
+                        key={row.tableId}
+                        className="flex justify-between text-xs">
+                        <span>
+                          {data.tables.find(
+                            (table) => table.id === row.tableId
+                          )?.label ?? row.tableId}{' '}
+                          <span className="text-base-content/45">
+                            · {row.turns} turn(s)
+                          </span>
+                        </span>
+                        <span className="font-mono">
+                          {row.averageMinutes} min
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Staff performance</h2>
+            {(() => {
+              const rows = staffPerformance(data.orders, data.staff ?? []);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No operator-attributed sales yet — sign in before opening
+                    checks.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Operator</th>
+                        <th className="text-right">Checks</th>
+                        <th className="text-right">Items</th>
+                        <th className="text-right">Net sales</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.slice(0, 8).map((row) => (
+                        <tr key={row.staffId}>
+                          <td>
+                            {data.staff?.find(
+                              (member) => member.id === row.staffId
+                            )?.name ?? row.staffId}
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.orders}
+                          </td>
+                          <td className="text-right font-mono">{row.items}</td>
+                          <td className="text-right font-mono font-bold">
+                            {formatVnd(row.netSales)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
+        </div>
         <Card>
           <h2 className="text-lg font-black">Losses — waste, voids & refunds</h2>
           {(() => {
