@@ -158,3 +158,6 @@
 121. ~~staff meals~~ (done: per-check staff meal flag with exposure reporting)
 122. ~~punch correction~~ (done: time-clock entry editing with temporal validation — ordering, 18-hour span cap)
 123. ~~revenue by area~~ (done: dining-area revenue distribution with per-area bars)
+124. ~~refund manager approval~~ (done: refund submission routes through the manager-PIN gate, matching the void/override control)
+125. ~~loyalty points adjustment~~ (done: manual point corrections with mandatory reasons and no-negative validation, inline form on customer cards)
+126. ~~waste cost trend~~ (done: daily waste cost bucketing with ingredient-cost fallback, 14-day bar chart in Reports)
