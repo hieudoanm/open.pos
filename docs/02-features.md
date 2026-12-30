@@ -15,8 +15,8 @@
 - Payments: progressive mixed tenders, split-bill quick actions, partial
   payment recording, change due and printable receipt preview
 - Discounts: order-level amounts, per-line discounts with VAT-aware
-  allocation, and automatic promotions (percent/amount/buy-X-get-Y,
-  channel- and time-scoped) recorded on the check at close
+  allocation, and automatic promotions (percent/amount/buy-X-get-Y/bundle
+  combos, channel- and time-scoped) recorded on the check at close
 - Resilience: skeleton loading, consistent empty states, render error
   boundary and corrupted-workspace recovery without data overwrite
 - Menu administration: item creation with SKU validation, price edits,

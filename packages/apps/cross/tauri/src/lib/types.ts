@@ -15,7 +15,8 @@ export type OrderStatus =
 export type LineStatus =
   'queued' | 'sent' | 'preparing' | 'ready' | 'served' | 'cancelled';
 
-export type PaymentMethod = 'cash' | 'card' | 'bankTransfer' | 'eWallet';
+export type PaymentMethod =
+  'cash' | 'card' | 'bankTransfer' | 'eWallet' | 'loyaltyPoints';
 
 export type TableStatus =
   'available' | 'seated' | 'ordering' | 'billed' | 'cleaning';
@@ -101,6 +102,7 @@ export interface Payment {
   method: PaymentMethod;
   amount: number;
   tenderedAt: string;
+  points?: number;
 }
 
 export interface Order {
@@ -244,7 +246,7 @@ export interface WorkspaceData {
 export interface Promotion {
   id: string;
   name: string;
-  kind: 'percent' | 'amount' | 'bxgy';
+  kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
   value: number;
   channel?: OrderChannel;
   active: boolean;
@@ -253,6 +255,7 @@ export interface Promotion {
   targetSku?: string;
   buyQuantity?: number;
   getQuantity?: number;
+  bundleSkus?: string[];
 }
 
 export interface CashEvent {

@@ -372,9 +372,16 @@ export default function PosApp() {
   const [cashType, setCashType] = useState<'payIn' | 'payOut'>('payOut');
   const [cashAmount, setCashAmount] = useState('');
   const [cashNote, setCashNote] = useState('');
+  const [transferIngredientId, setTransferIngredientId] = useState('');
+  const [transferDirection, setTransferDirection] = useState<'in' | 'out'>('out');
+  const [transferQuantity, setTransferQuantity] = useState('');
+  const [transferLocation, setTransferLocation] = useState('');
+  const [transferNote, setTransferNote] = useState('');
+  const [redeemPoints, setRedeemPoints] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [promoName, setPromoName] = useState('');
-  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy'>('percent');
+  const [promoKind, setPromoKind] = useState<'percent' | 'amount' | 'bxgy' | 'bundle'>('percent');
+  const [promoBundleSkus, setPromoBundleSkus] = useState<string[]>([]);
   const [promoValue, setPromoValue] = useState('');
   const [promoChannel, setPromoChannel] = useState<OrderChannel | ''>('');
   const [promoFrom, setPromoFrom] = useState('');
@@ -1270,6 +1277,65 @@ export default function PosApp() {
                     <PiPlus /> Add
                   </button>
                 </div>
+                {(() => {
+                  const customer = data.customers.find(
+                    (candidate) => candidate.id === selectedOrder.customerId
+                  );
+                  if (!customer) return null;
+                  const redeemed = selectedOrder.payments
+                    .filter((payment) => payment.method === 'loyaltyPoints')
+                    .reduce((sum, payment) => sum + (payment.points ?? 0), 0);
+                  const available = customer.points - redeemed;
+                  if (available <= 0 && redeemed === 0) return null;
+                  return (
+                    <div className="border-base-300 mt-2 rounded-xl border border-dashed p-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-base-content/55">
+                          {customer.name} — {available} point(s) available
+                        </span>
+                        <span className="text-base-content/40 font-mono">
+                          1 pt = {formatVnd(10_000)}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          className="input input-bordered input-xs w-24 text-right font-mono"
+                          type="number"
+                          min="0"
+                          max={available}
+                          placeholder="points"
+                          aria-label="Points to redeem"
+                          value={redeemPoints}
+                          onChange={(event) =>
+                            setRedeemPoints(event.target.value)
+                          }
+                        />
+                        <button
+                          className="btn btn-outline btn-xs"
+                          disabled={available <= 0}
+                          onClick={() =>
+                            setRedeemPoints(String(available))
+                          }>
+                          Max
+                        </button>
+                        <button
+                          className="btn btn-neutral btn-xs flex-1"
+                          disabled={!Number(redeemPoints)}
+                          onClick={() =>
+                            run(() => {
+                              pos.addPointsPayment(
+                                selectedOrder.id,
+                                Number(redeemPoints)
+                              );
+                              setRedeemPoints('');
+                            }, 'Points redeemed.')
+                          }>
+                          Redeem points
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div className="text-sm">
                   <div className="flex justify-between">
                     <span className="text-base-content/55">Tendered</span>
@@ -1757,12 +1823,14 @@ export default function PosApp() {
                     targetSku: promoTargetSku || undefined,
                     buyQuantity: Number(promoBuyQty) || 0,
                     getQuantity: Number(promoGetQty) || 0,
+                    bundleSkus: promoKind === 'bundle' ? promoBundleSkus : undefined,
                   });
                   setPromoName('');
                   setPromoValue('');
                   setPromoChannel('');
                   setPromoFrom('');
                   setPromoTo('');
+                  setPromoBundleSkus([]);
                 }, 'Promotion created.');
               }}>
               <input
@@ -1777,17 +1845,18 @@ export default function PosApp() {
                   value={promoKind}
                   aria-label="Promotion kind"
                   onChange={(event) =>
-                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy')
+                    setPromoKind(event.target.value as 'percent' | 'amount' | 'bxgy' | 'bundle')
                   }>
                   <option value="percent">Percent (%)</option>
                   <option value="amount">Amount (₫)</option>
                   <option value="bxgy">Buy X get Y free</option>
+                  <option value="bundle">Bundle / combo price</option>
                 </select>
                 <input
                   className="input input-bordered input-sm"
                   type="number"
                   min="0"
-                  placeholder={promoKind === 'percent' ? '15' : '20000'}
+                  placeholder={promoKind === 'percent' ? '15' : promoKind === 'bundle' ? 'bundle price' : '20000'}
                   value={promoValue}
                   aria-label="Promotion value"
                   disabled={promoKind === 'bxgy'}
@@ -1837,6 +1906,36 @@ export default function PosApp() {
                     </label>
                   </div>
                 </>
+              ) : null}
+              {promoKind === 'bundle' ? (
+                <div className="border-base-300 max-h-36 space-y-1 overflow-y-auto rounded-xl border p-2">
+                  {data.menuItems
+                    .filter((item) => item.active)
+                    .map((item) => (
+                      <label
+                        key={item.id}
+                        className="flex cursor-pointer items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-xs"
+                          checked={promoBundleSkus.includes(item.sku)}
+                          onChange={(event) =>
+                            setPromoBundleSkus((current) =>
+                              event.target.checked
+                                ? [...current, item.sku]
+                                : current.filter((sku) => sku !== item.sku)
+                            )
+                          }
+                        />
+                        <span>
+                          {item.name}
+                          <span className="text-base-content/40 ml-1 font-mono text-xs">
+                            {item.sku}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                </div>
               ) : null}
               <select
                 className="select select-bordered select-sm w-full"
@@ -1890,7 +1989,9 @@ export default function PosApp() {
                         ? `${promotion.value}%`
                         : promotion.kind === 'amount'
                           ? formatVnd(promotion.value)
-                          : `buy ${promotion.buyQuantity} get ${promotion.getQuantity} free · ${promotion.targetSku}`}
+                          : promotion.kind === 'bundle'
+                            ? `combo ${formatVnd(promotion.value)} · ${(promotion.bundleSkus ?? []).join(' + ')}`
+                            : `buy ${promotion.buyQuantity} get ${promotion.getQuantity} free · ${promotion.targetSku}`}
                       {' · '}
                       {promotion.channel
                         ? CHANNEL_LABELS[promotion.channel]
@@ -2840,7 +2941,78 @@ export default function PosApp() {
               </button>
             </form>
           </Card>
+                    <Card>
+            <h2 className="text-lg font-black">Transfer stock</h2>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                run(
+                  () =>
+                    pos.recordTransfer({
+                      ingredientId:
+                        transferIngredientId || data.ingredients[0]?.id || '',
+                      direction: transferDirection,
+                      quantity: Number(transferQuantity),
+                      location: transferLocation,
+                      note: transferNote,
+                    }),
+                  'Transfer recorded.'
+                );
+                setTransferQuantity('');
+                setTransferLocation('');
+                setTransferNote('');
+              }}>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  className="select select-bordered select-sm"
+                  aria-label="Transfer direction"
+                  value={transferDirection}
+                  onChange={(event) =>
+                    setTransferDirection(event.target.value as 'in' | 'out')
+                  }>
+                  <option value="out">Transfer out</option>
+                  <option value="in">Transfer in</option>
+                </select>
+                <input
+                  className="input input-bordered input-sm"
+                  type="number"
+                  min="0"
+                  placeholder="Quantity"
+                  value={transferQuantity}
+                  onChange={(event) => setTransferQuantity(event.target.value)}
+                />
+              </div>
+              <select
+                className="select select-bordered select-sm w-full"
+                aria-label="Transfer ingredient"
+                value={transferIngredientId || data.ingredients[0]?.id || ''}
+                onChange={(event) => setTransferIngredientId(event.target.value)}>
+                {data.ingredients.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.onHand} {item.unit})
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Other location or branch"
+                value={transferLocation}
+                onChange={(event) => setTransferLocation(event.target.value)}
+              />
+              <input
+                className="input input-bordered input-sm w-full"
+                placeholder="Note (optional)"
+                value={transferNote}
+                onChange={(event) => setTransferNote(event.target.value)}
+              />
+              <button className="btn btn-primary btn-sm w-full" type="submit">
+                Record transfer
+              </button>
+            </form>
+          </Card>
           <Card>
+
             <h2 className="text-lg font-black">Stock count</h2>
             <p className="text-base-content/55 mt-1 text-xs">
               Enter the physically counted quantity; the adjustment delta is

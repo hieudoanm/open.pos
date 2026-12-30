@@ -11,6 +11,7 @@ import {
   refundAmountForLines,
   refundableQuantity,
   isWorkspaceData,
+  LOYALTY_POINT_VALUE,
   loyaltyPointsForTotal,
   makeId,
   nextLineStatus,
@@ -97,6 +98,14 @@ export interface PosState {
   cancelLine: (orderId: string, lineId: string, reason?: string) => void;
   closeOrder: (orderId: string, discountAmount: number) => void;
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
+  addPointsPayment: (orderId: string, points: number) => void;
+  recordTransfer: (input: {
+    ingredientId: string;
+    direction: 'in' | 'out';
+    quantity: number;
+    location: string;
+    note: string;
+  }) => void;
   removePayment: (orderId: string, paymentId: string) => void;
   setLineDiscount: (orderId: string, lineId: string, amount: number) => void;
   updateServiceChargeConfig: (input: {
@@ -107,7 +116,7 @@ export interface PosState {
   toggleStaff: (staffId: string) => void;
   createPromotion: (input: {
     name: string;
-    kind: 'percent' | 'amount' | 'bxgy';
+    kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
     value: number;
     channel?: OrderChannel;
     availableFrom?: string;
@@ -115,6 +124,7 @@ export interface PosState {
     targetSku?: string;
     buyQuantity?: number;
     getQuantity?: number;
+    bundleSkus?: string[];
   }) => string;
   togglePromotion: (promotionId: string) => void;
   cancelOrder: (orderId: string, reason?: string) => void;
@@ -676,6 +686,104 @@ export function usePos(): PosState {
     [data]
   );
 
+  const addPointsPayment = useCallback(
+    (orderId: string, points: number) => {
+      const order = requireActiveOrder(data, orderId);
+      if (!Number.isInteger(points) || points <= 0) {
+        throw new Error('Points must be a positive whole number.');
+      }
+      const customer = data.customers.find(
+        (candidate) => candidate.id === order.customerId
+      );
+      if (!customer) {
+        throw new Error('Attach a customer to the check before redeeming points.');
+      }
+      const alreadyRedeemed = order.payments
+        .filter((payment) => payment.method === 'loyaltyPoints')
+        .reduce((sum, payment) => sum + (payment.points ?? 0), 0);
+      if (points > customer.points - alreadyRedeemed) {
+        throw new Error(
+          `${customer.name} only has ${customer.points - alreadyRedeemed} point(s) available.`
+        );
+      }
+      const amount = points * LOYALTY_POINT_VALUE;
+      const totals = calculateOrderTotals(
+        order,
+        applicablePromotions(data.promotions ?? [], order.channel, new Date())
+      );
+      if (amount > Math.max(0, totals.balance)) {
+        throw new Error('Points cannot exceed the remaining balance.');
+      }
+      const payment: Payment = {
+        id: makeId('payment'),
+        method: 'loyaltyPoints',
+        amount,
+        tenderedAt: new Date().toISOString(),
+        points,
+      };
+      setData((current) => ({
+        ...current,
+        orders: current.orders.map((candidate) =>
+          candidate.id === orderId
+            ? { ...candidate, payments: [...candidate.payments, payment] }
+            : candidate
+        ),
+      }));
+    },
+    [data]
+  );
+
+  const recordTransfer = useCallback(
+    (input: {
+      ingredientId: string;
+      direction: 'in' | 'out';
+      quantity: number;
+      location: string;
+      note: string;
+    }) => {
+      const ingredient = data.ingredients.find(
+        (candidate) => candidate.id === input.ingredientId
+      );
+      if (!ingredient) throw new Error('Ingredient not found.');
+      if (!Number.isFinite(input.quantity) || input.quantity <= 0) {
+        throw new Error('Transfer quantity must be positive.');
+      }
+      if (!input.location.trim()) {
+        throw new Error('Name the other location or branch.');
+      }
+      if (input.direction === 'out' && input.quantity > ingredient.onHand) {
+        throw new Error(
+          `Only ${ingredient.onHand} ${ingredient.unit} on hand — cannot transfer out ${input.quantity}.`
+        );
+      }
+      const movement: StockMovement = {
+        id: makeId('move'),
+        ingredientId: input.ingredientId,
+        type: input.direction === 'out' ? 'transferOut' : 'transferIn',
+        quantity: input.quantity,
+        reference: input.location.trim(),
+        note: input.note.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        ingredients: current.ingredients.map((candidate) =>
+          candidate.id === input.ingredientId
+            ? {
+                ...candidate,
+                onHand:
+                  input.direction === 'out'
+                    ? candidate.onHand - input.quantity
+                    : candidate.onHand + input.quantity,
+              }
+            : candidate
+        ),
+        stockMovements: [movement, ...current.stockMovements],
+      }));
+    },
+    [data.ingredients]
+  );
+
   const removePayment = useCallback(
     (orderId: string, paymentId: string) => {
       requireActiveOrder(data, orderId);
@@ -791,7 +899,7 @@ export function usePos(): PosState {
   const createPromotion = useCallback(
     (input: {
       name: string;
-      kind: 'percent' | 'amount' | 'bxgy';
+      kind: 'percent' | 'amount' | 'bxgy' | 'bundle';
       value: number;
       channel?: OrderChannel;
       availableFrom?: string;
@@ -799,9 +907,23 @@ export function usePos(): PosState {
       targetSku?: string;
       buyQuantity?: number;
       getQuantity?: number;
+      bundleSkus?: string[];
     }) => {
       if (!input.name.trim()) throw new Error('Promotion name is required.');
-      if (input.kind === 'bxgy') {
+      if (input.kind === 'bundle') {
+        const skus = (input.bundleSkus ?? []).map((sku) => sku.toUpperCase());
+        if (skus.length < 2) {
+          throw new Error('Bundle promotions need at least two items.');
+        }
+        for (const sku of skus) {
+          if (!data.menuItems.some((item) => item.sku === sku)) {
+            throw new Error(`Unknown item SKU ${sku}.`);
+          }
+        }
+        if (!Number.isFinite(input.value) || input.value < 0) {
+          throw new Error('Bundle price cannot be negative.');
+        }
+      } else if (input.kind === 'bxgy') {
         if (!input.targetSku?.trim()) {
           throw new Error('Buy-X-get-Y promotions need a target item.');
         }
@@ -844,6 +966,10 @@ export function usePos(): PosState {
             : undefined,
         buyQuantity: input.kind === 'bxgy' ? input.buyQuantity : undefined,
         getQuantity: input.kind === 'bxgy' ? input.getQuantity : undefined,
+        bundleSkus:
+          input.kind === 'bundle'
+            ? (input.bundleSkus ?? []).map((sku) => sku.toUpperCase())
+            : undefined,
       };
       setData((current) => ({
         ...current,
@@ -942,11 +1068,19 @@ export function usePos(): PosState {
           customers: current.customers.map((customer): Customer => {
             if (customer.id !== completed.customerId) return customer;
             const totalSpend = customer.totalSpend + totals.total;
+            const pointsSpent = completed.payments
+              .filter((payment) => payment.method === 'loyaltyPoints')
+              .reduce((sum, payment) => sum + (payment.points ?? 0), 0);
             return {
               ...customer,
               visits: customer.visits + 1,
               totalSpend,
-              points: customer.points + loyaltyPointsForTotal(totals.total),
+              points: Math.max(
+                0,
+                customer.points +
+                  loyaltyPointsForTotal(totals.total) -
+                  pointsSpent
+              ),
               tier:
                 totalSpend >= 3_000_000
                   ? 'vip'
@@ -2077,6 +2211,8 @@ export function usePos(): PosState {
     recordCashEvent,
     refundOrder,
     fireHeldLines,
+    addPointsPayment,
+    recordTransfer,
     createCustomer,
     createCategory,
     createMenuItem,

@@ -58,11 +58,14 @@
 28. ~~kitchen tickets~~ (done: printable per-station production tickets)
 29. ~~hold and fire~~ (done: held courses invisible to kitchen until fired)
 30. ~~sales trend~~ (done: 14-day net sales chart in reports)
+31. ~~bundle promotions~~ (done: fixed-price combos across multiple SKUs)
+32. ~~stock transfers~~ (done: inter-location transfer in/out with audit)
+33. ~~loyalty redemption~~ (done: points as a payment tender at checkout)
 
 ## Next vertical slices
 
-1. advanced promotion rules (bundles, second-cheapest-free)
-2. ingredient internal transfers between storage locations
+1. advanced promotion rules (second-cheapest-free, category-scoped)
+2. multi-terminal sync and hardware integration
 3. automated online-order adapters behind the review queue
 4. optional encrypted backup/sync without making network access mandatory
 5. hardware integration (receipt printers, cash drawers, kitchen buzzers)

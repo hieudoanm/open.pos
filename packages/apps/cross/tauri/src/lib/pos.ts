@@ -79,6 +79,31 @@ export function calculateOrderTotals(
               raw = Math.round((base * promotion.value) / 100);
             } else if (promotion.kind === 'amount') {
               raw = Math.round(promotion.value);
+            } else if (promotion.kind === 'bundle') {
+              const skus = (promotion.bundleSkus ?? []).map((sku) =>
+                sku.toUpperCase()
+              );
+              if (skus.length < 2) continue;
+              let sets = Number.POSITIVE_INFINITY;
+              let normalSum = 0;
+              for (const sku of skus) {
+                const matching = activeLines.filter(
+                  (line) => (line.sku ?? '').toUpperCase() === sku
+                );
+                const quantity = matching.reduce(
+                  (sum, line) => sum + line.quantity,
+                  0
+                );
+                sets = Math.min(sets, quantity);
+                normalSum +=
+                  matching.length === 0
+                    ? 0
+                    : Math.min(...matching.map((line) => line.unitPrice));
+              }
+              if (!Number.isFinite(sets) || sets <= 0) continue;
+              const savingPerSet = normalSum - promotion.value;
+              if (savingPerSet <= 0) continue;
+              raw = sets * savingPerSet;
             } else {
               const target = promotion.targetSku?.toUpperCase();
               const buy = promotion.buyQuantity ?? 0;
@@ -303,6 +328,7 @@ export function paymentTotals(orders: Order[]): Record<PaymentMethod, number> {
     card: 0,
     bankTransfer: 0,
     eWallet: 0,
+    loyaltyPoints: 0,
   };
   for (const order of orders) {
     for (const payment of order.payments) {
@@ -469,12 +495,15 @@ export function loyaltyPointsForTotal(total: number): number {
   return Math.floor(total / 100_000);
 }
 
+export const LOYALTY_POINT_VALUE = 10_000;
+
 export function paymentLabel(method: Payment['method']): string {
   return {
     cash: 'Cash',
     card: 'Card',
     bankTransfer: 'Bank transfer',
     eWallet: 'E-wallet',
+    loyaltyPoints: 'Loyalty points',
   }[method];
 }
 

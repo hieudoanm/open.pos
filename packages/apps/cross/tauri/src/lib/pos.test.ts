@@ -955,3 +955,77 @@ describe('kitchen tickets and sales trend', () => {
     expect(trend.every((row) => row.date !== '2027-01-01')).toBe(true);
   });
 });
+
+describe('bundle promotions', () => {
+  const lineFor = (id: string, sku: string, quantity: number, unitPrice: number) => ({
+    id,
+    menuItemId: id,
+    sku,
+    name: sku,
+    station: 'bar' as const,
+    quantity,
+    unitPrice,
+    vatRate: 0,
+    modifiers: [],
+    note: '',
+    status: 'sent' as const,
+  });
+  const orderWith = (lines: ReturnType<typeof lineFor>[]) => ({
+    id: 'o1',
+    number: 'POS-1',
+    channel: 'dineIn' as const,
+    status: 'open' as const,
+    lines,
+    discountAmount: 0,
+    serviceChargeRate: 0,
+    payments: [],
+    openedAt: '2027-01-01T10:00:00.000Z',
+  });
+  const bundle = {
+    id: 'p-bundle',
+    name: 'Breakfast combo',
+    kind: 'bundle' as const,
+    value: 50_000,
+    active: true,
+    bundleSkus: ['CF-001', 'DS-001'],
+  };
+
+  it('discounts complete sets down to the bundle price', () => {
+    // espresso 35.000 + flan 28.000 = 63.000 → saving 13.000 per set
+    const order = orderWith([
+      lineFor('l1', 'CF-001', 1, 35_000),
+      lineFor('l2', 'DS-001', 1, 28_000),
+    ]);
+    const totals = calculateOrderTotals(order, [bundle]);
+    expect(totals.appliedPromotions).toHaveLength(1);
+    expect(totals.appliedPromotions[0]!.amount).toBe(13_000);
+  });
+
+  it('scales with the number of complete sets', () => {
+    const order = orderWith([
+      lineFor('l1', 'CF-001', 2, 35_000),
+      lineFor('l2', 'DS-001', 3, 28_000),
+    ]);
+    const totals = calculateOrderTotals(order, [bundle]);
+    expect(totals.appliedPromotions[0]!.amount).toBe(26_000);
+  });
+
+  it('ignores incomplete sets and unprofitable bundles', () => {
+    const missing = orderWith([lineFor('l1', 'CF-001', 2, 35_000)]);
+    expect(
+      calculateOrderTotals(missing, [bundle]).appliedPromotions
+    ).toHaveLength(0);
+    const expensive = { ...bundle, value: 100_000 };
+    const order = orderWith([
+      lineFor('l1', 'CF-001', 1, 35_000),
+      lineFor('l2', 'DS-001', 1, 28_000),
+    ]);
+    expect(
+      calculateOrderTotals(order, [expensive]).appliedPromotions
+    ).toHaveLength(0);
+    const incomplete = { ...bundle, bundleSkus: ['CF-001'] };
+    expect(
+      calculateOrderTotals(order, [incomplete]).appliedPromotions
+    ).toHaveLength(0);
+  });
+});
