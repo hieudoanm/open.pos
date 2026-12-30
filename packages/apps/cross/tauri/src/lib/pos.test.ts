@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyIngredientUsage,
-  applicablePromotions,
   promotionApplies,
   lineDiscount,
   serviceChargeRateForChannel,

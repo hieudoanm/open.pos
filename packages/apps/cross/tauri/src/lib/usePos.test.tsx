@@ -1526,10 +1526,6 @@ describe('loyalty redemption and stock transfers', () => {
 
   it('redeems points as a capped payment and deducts at close', async () => {
     const { result } = await setup();
-    // give the guest customer points
-    act(() => {
-      result.current.data.customers; // touch
-    });
     // create order with customer
     const customerId = result.current.data.customers[0]!.id;
     let orderId = '';

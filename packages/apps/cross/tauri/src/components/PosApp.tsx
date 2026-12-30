@@ -305,9 +305,12 @@ export default function PosApp() {
   const { data } = pos;
   const [displayMode, setDisplayMode] = useState(false);
   useEffect(() => {
-    setDisplayMode(
-      new URLSearchParams(window.location.search).has('display')
+    const frame = requestAnimationFrame(() =>
+      setDisplayMode(
+        new URLSearchParams(window.location.search).has('display')
+      )
     );
+    return () => cancelAnimationFrame(frame);
   }, []);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
