@@ -237,6 +237,13 @@ export interface StaffMember {
   active: boolean;
 }
 
+export interface TimeClockEntry {
+  id: string;
+  staffId: string;
+  clockInAt: string;
+  clockOutAt?: string;
+}
+
 export interface RestaurantProfile {
   name: string;
   address: string;
@@ -264,6 +271,7 @@ export interface WorkspaceData {
   onlineInbox?: OnlineInboxOrder[];
   promotions?: Promotion[];
   staff?: StaffMember[];
+  timeClock?: TimeClockEntry[];
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
   cashEvents?: CashEvent[];

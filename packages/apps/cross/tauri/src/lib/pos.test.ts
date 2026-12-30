@@ -4,6 +4,8 @@ import {
   buildLossReport,
   itemsReportCsv,
   kitchenAgeClass,
+  deliveryPerformance,
+  staffHours,
   salesByHour,
   wasteByReason,
   marketBasket,
@@ -1819,5 +1821,91 @@ describe('wasteByReason', () => {
     expect(rows.some((row) => row.reason === 'Uncategorized')).toBe(true);
     // sorted by cost descending
     expect(rows[0].cost).toBeGreaterThanOrEqual(rows[1].cost);
+  });
+});
+
+describe('deliveryPerformance', () => {
+  it('averages dispatch-to-delivery minutes per driver', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders[0];
+    data.orders = [
+      {
+        ...base,
+        id: 'd1',
+        channel: 'delivery',
+        driverName: 'Minh',
+        dispatchedAt: '2026-01-01T12:00:00',
+        deliveredAt: '2026-01-01T12:30:00',
+      },
+      {
+        ...base,
+        id: 'd2',
+        channel: 'delivery',
+        driverName: 'Minh',
+        dispatchedAt: '2026-01-01T13:00:00',
+        deliveredAt: '2026-01-01T13:20:00',
+      },
+      {
+        ...base,
+        id: 'd3',
+        channel: 'delivery',
+        driverName: 'An',
+        dispatchedAt: '2026-01-01T14:00:00',
+        deliveredAt: '2026-01-01T14:40:00',
+      },
+    ];
+    const stats = deliveryPerformance(data.orders);
+    expect(stats.deliveries).toBe(3);
+    expect(stats.avgOutMinutes).toBeCloseTo(30);
+    const minh = stats.perDriver.find((row) => row.driver === 'Minh')!;
+    expect(minh.deliveries).toBe(2);
+    expect(minh.avgOutMinutes).toBeCloseTo(25);
+    expect(stats.perDriver[0].driver).toBe('Minh');
+  });
+
+  it('ignores undelivered and undispatched orders', () => {
+    const data = createSeedWorkspace();
+    const base = data.orders[0];
+    data.orders = [
+      { ...base, id: 'd1', channel: 'delivery', dispatchedAt: '2026-01-01T12:00:00' },
+    ];
+    expect(deliveryPerformance(data.orders).deliveries).toBe(0);
+  });
+});
+
+describe('staffHours', () => {
+  it('sums closed entries and flags open ones', () => {
+    const rows = staffHours([
+      {
+        id: 'c1',
+        staffId: 's1',
+        clockInAt: '2026-01-01T08:00:00',
+        clockOutAt: '2026-01-01T12:30:00',
+      },
+      {
+        id: 'c2',
+        staffId: 's1',
+        clockInAt: '2026-01-02T08:00:00',
+      },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].entries).toBe(2);
+    expect(rows[0].totalMinutes).toBeCloseTo(270);
+    expect(rows[0].openEntry).toBe(true);
+  });
+
+  it('respects the since filter', () => {
+    const rows = staffHours(
+      [
+        {
+          id: 'c1',
+          staffId: 's1',
+          clockInAt: '2026-01-01T08:00:00',
+          clockOutAt: '2026-01-01T12:00:00',
+        },
+      ],
+      '2026-02-01T00:00:00'
+    );
+    expect(rows).toHaveLength(0);
   });
 });

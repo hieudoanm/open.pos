@@ -57,6 +57,7 @@ import type {
   StockMovement,
   Supplier,
   WorkspaceData,
+  TimeClockEntry,
 } from './types';
 
 const STORAGE_KEY = 'open-pos.workspace.v1';
@@ -285,6 +286,8 @@ export interface PosState {
   seatReservation: (reservationId: string) => string;
   cancelReservation: (reservationId: string) => void;
   markNoShow: (reservationId: string) => void;
+  clockIn: (staffId: string) => void;
+  clockOut: (staffId: string) => void;
   exportWorkspace: () => string;
   importWorkspace: (json: string) => void;
   resetWorkspace: () => void;
@@ -2470,6 +2473,52 @@ export function usePos(): PosState {
     return created.length;
   }, [data]);
 
+  const clockIn = useCallback(
+    (staffId: string) => {
+      const member = (data.staff ?? []).find(
+        (candidate) => candidate.id === staffId
+      );
+      if (!member) throw new Error('Staff member not found.');
+      if (!member.active) throw new Error('Inactive staff cannot clock in.');
+      const entries = data.timeClock ?? [];
+      if (
+        entries.some(
+          (entry) => entry.staffId === staffId && !entry.clockOutAt
+        )
+      ) {
+        throw new Error(`${member.name} is already clocked in.`);
+      }
+      const entry: TimeClockEntry = {
+        id: makeId('clock'),
+        staffId,
+        clockInAt: new Date().toISOString(),
+      };
+      setData((current) => ({
+        ...current,
+        timeClock: [entry, ...(current.timeClock ?? [])],
+      }));
+    },
+    [data.staff, data.timeClock]
+  );
+
+  const clockOut = useCallback(
+    (staffId: string) => {
+      const entries = data.timeClock ?? [];
+      const open = entries.find(
+        (entry) => entry.staffId === staffId && !entry.clockOutAt
+      );
+      if (!open) throw new Error('Not clocked in.');
+      const clockOutAt = new Date().toISOString();
+      setData((current) => ({
+        ...current,
+        timeClock: (current.timeClock ?? []).map((entry) =>
+          entry.id === open.id ? { ...entry, clockOutAt } : entry
+        ),
+      }));
+    },
+    [data.timeClock]
+  );
+
   const createModifierGroup = useCallback(
     (input: {
       name: string;
@@ -2929,6 +2978,8 @@ export function usePos(): PosState {
     seatReservation,
     cancelReservation,
     markNoShow,
+    clockIn,
+    clockOut,
     exportWorkspace,
     importWorkspace,
     resetWorkspace,

@@ -38,6 +38,8 @@ import {
   expiryState,
   expiryValueReport,
   customerSegments,
+  deliveryPerformance,
+  staffHours,
   marketBasket,
   salesByHour,
   wasteByReason,
@@ -5656,6 +5658,110 @@ const activeTicketCount = data.orders.reduce(
               );
             })()}
           </Card>
+          <Card>
+            <h2 className="text-lg font-black">Delivery performance</h2>
+            {(() => {
+              const stats = deliveryPerformance(data.orders);
+              if (stats.deliveries === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No completed deliveries yet — dispatch orders from the
+                    delivery board.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <p className="mt-2 text-sm">
+                    <span className="font-mono font-bold">
+                      {stats.avgOutMinutes.toFixed(0)} min
+                    </span>{' '}
+                    average out-for-delivery time across {stats.deliveries}{' '}
+                    deliveries
+                  </p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="table-xs table">
+                      <thead>
+                        <tr>
+                          <th>Driver</th>
+                          <th className="text-right">Runs</th>
+                          <th className="text-right">Avg minutes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {stats.perDriver.map((row) => (
+                          <tr key={row.driver}>
+                            <td>{row.driver}</td>
+                            <td className="text-right font-mono">
+                              {row.deliveries}
+                            </td>
+                            <td className="text-right font-mono">
+                              {row.avgOutMinutes.toFixed(0)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Staff hours — last 7 days</h2>
+            {(() => {
+              const since = new Date(
+                now.getTime() - 7 * 24 * 60 * 60 * 1000
+              ).toISOString();
+              const rows = staffHours(data.timeClock ?? [], since);
+              if (rows.length === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No clock entries yet — use the clock buttons in Settings →
+                    Team.
+                  </p>
+                );
+              }
+              return (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="table-xs table">
+                    <thead>
+                      <tr>
+                        <th>Staff</th>
+                        <th className="text-right">Shifts</th>
+                        <th className="text-right">Hours</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.staffId}>
+                          <td>
+                            {(data.staff ?? []).find(
+                              (member) => member.id === row.staffId
+                            )?.name ?? row.staffId}
+                          </td>
+                          <td className="text-right font-mono">
+                            {row.entries}
+                          </td>
+                          <td className="text-right font-mono font-bold">
+                            {(row.totalMinutes / 60).toFixed(1)}
+                          </td>
+                          <td className="text-right">
+                            {row.openEntry ? (
+                              <span className="badge badge-success badge-xs">
+                                clocked in
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </Card>
         </div>
         <Card>
           <h2 className="text-lg font-black">Losses — waste, voids & refunds</h2>
@@ -5879,7 +5985,7 @@ const activeTicketCount = data.orders.reduce(
             })()}
           </Card>
           <Card>
-            <h2 className="text-lg font-black">Shift Z-reports</h2>
+            <h2 className="text-lg font-black">Shift X/Z-reports</h2>
             {data.shifts.length === 0 ? (
               <p className="text-base-content/50 mt-4 text-sm">
                 No shifts recorded yet.
@@ -5912,7 +6018,8 @@ const activeTicketCount = data.orders.reduce(
                       <button
                         className="btn btn-outline btn-xs"
                         onClick={() => setZReportShiftId(shift.id)}>
-                        <PiPrinter /> Z-report
+                        <PiPrinter />{' '}
+                        {shift.status === 'open' ? 'X-report' : 'Z-report'}
                       </button>
                     </div>
                   ))}
@@ -6363,31 +6470,63 @@ const activeTicketCount = data.orders.reduce(
             </button>
           </form>
           <div className="mt-4 space-y-2">
-            {(data.staff ?? []).map((member) => (
-              <div
-                key={member.id}
-                className="flex items-center justify-between text-sm">
-                <span>
-                  <span className="font-bold">{member.name}</span>
-                  <span className="text-base-content/45 ml-2 text-xs">
-                    {member.role}
+            {(data.staff ?? []).map((member) => {
+              const clockedIn = (data.timeClock ?? []).some(
+                (entry) => entry.staffId === member.id && !entry.clockOutAt
+              );
+              return (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between gap-2 text-sm">
+                  <span>
+                    <span className="font-bold">{member.name}</span>
+                    <span className="text-base-content/45 ml-2 text-xs">
+                      {member.role}
+                    </span>
+                    {clockedIn ? (
+                      <span className="badge badge-success badge-xs ml-2">
+                        clocked in
+                      </span>
+                    ) : null}
                   </span>
-                </span>
-                <button
-                  className={cx(
-                    'btn btn-xs',
-                    member.active ? 'btn-success' : 'btn-ghost'
-                  )}
-                  onClick={() =>
-                    run(
-                      () => pos.toggleStaff(member.id),
-                      member.active ? 'Staff deactivated.' : 'Staff activated.'
-                    )
-                  }>
-                  {member.active ? 'active' : 'inactive'}
-                </button>
-              </div>
-            ))}
+                  <span className="flex items-center gap-1">
+                    <button
+                      className={cx(
+                        'btn btn-xs',
+                        clockedIn ? 'btn-warning' : 'btn-outline'
+                      )}
+                      disabled={!member.active}
+                      aria-label={`${clockedIn ? 'Clock out' : 'Clock in'} ${member.name}`}
+                      onClick={() =>
+                        run(
+                          () =>
+                            clockedIn
+                              ? pos.clockOut(member.id)
+                              : pos.clockIn(member.id),
+                          clockedIn ? 'Clocked out.' : 'Clocked in.'
+                        )
+                      }>
+                      {clockedIn ? 'Clock out' : 'Clock in'}
+                    </button>
+                    <button
+                      className={cx(
+                        'btn btn-xs',
+                        member.active ? 'btn-success' : 'btn-ghost'
+                      )}
+                      onClick={() =>
+                        run(
+                          () => pos.toggleStaff(member.id),
+                          member.active
+                            ? 'Staff deactivated.'
+                            : 'Staff activated.'
+                        )
+                      }>
+                      {member.active ? 'active' : 'inactive'}
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </Card>
         <Card>
@@ -7016,7 +7155,9 @@ const activeTicketCount = data.orders.reduce(
                         {data.restaurant.name}
                       </h2>
                       <p className="text-base-content/50 text-xs">
-                        Shift Z-report
+                        {shift.status === 'open'
+                          ? 'Shift X-report — interim reading, not final'
+                          : 'Shift Z-report'}
                       </p>
                       <p className="mt-2 font-mono text-sm font-bold">
                         {shift.label}

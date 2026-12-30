@@ -97,6 +97,9 @@
 67. ~~sales by hour~~ (done: 24-hour distribution heatmap with peak detection)
 68. ~~waste reasons~~ (done: categorized waste with cost breakdown)
 69. ~~preferred suppliers~~ (done: ingredient-supplier links, auto-drafted POs)
+70. ~~shift X-reports~~ (done: interim mid-shift readings)
+71. ~~delivery performance~~ (done: per-driver out-for-delivery analytics)
+72. ~~staff time-clock~~ (done: clock in/out with hours reporting)
 
 ## Next vertical slices
 

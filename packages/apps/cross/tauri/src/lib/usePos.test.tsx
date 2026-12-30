@@ -2653,3 +2653,45 @@ describe('preferred suppliers and auto-drafted POs', () => {
     ).toThrow();
   });
 });
+
+describe('staff time-clock', () => {
+  it('clocks in and out with validation', async () => {
+    const { result } = await setup();
+    const member = (result.current.data.staff ?? [])[0];
+    act(() => {
+      result.current.clockIn(member.id);
+    });
+    let entries = result.current.data.timeClock ?? [];
+    expect(entries.some((entry) => entry.staffId === member.id && !entry.clockOutAt)).toBe(true);
+
+    // double clock-in rejected
+    expect(() =>
+      act(() => {
+        result.current.clockIn(member.id);
+      })
+    ).toThrow(/already clocked in/);
+
+    act(() => {
+      result.current.clockOut(member.id);
+    });
+    entries = result.current.data.timeClock ?? [];
+    const entry = entries.find((candidate) => candidate.staffId === member.id);
+    expect(entry?.clockOutAt).toBeTruthy();
+
+    // clock-out without open entry rejected
+    expect(() =>
+      act(() => {
+        result.current.clockOut(member.id);
+      })
+    ).toThrow(/Not clocked in/);
+  });
+
+  it('rejects unknown staff', async () => {
+    const { result } = await setup();
+    expect(() =>
+      act(() => {
+        result.current.clockIn('nobody');
+      })
+    ).toThrow(/not found/);
+  });
+});

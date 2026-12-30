@@ -20,6 +20,7 @@ import type {
   StockShortage,
   StaffMember,
   WorkspaceData,
+  TimeClockEntry,
 } from './types';
 
 export function makeId(prefix: string): string {
@@ -1673,4 +1674,83 @@ export function wasteByReason(data: WorkspaceData): WasteReasonRow[] {
     rows.set(reason, row);
   }
   return [...rows.values()].sort((a, b) => b.cost - a.cost);
+}
+
+export interface DeliveryPerformanceRow {
+  driver: string;
+  deliveries: number;
+  avgOutMinutes: number;
+}
+
+export function deliveryPerformance(orders: Order[]): {
+  deliveries: number;
+  avgOutMinutes: number;
+  perDriver: DeliveryPerformanceRow[];
+} {
+  const rows = new Map<string, { deliveries: number; totalMinutes: number }>();
+  let deliveries = 0;
+  let totalMinutes = 0;
+  for (const order of orders) {
+    if (!order.dispatchedAt || !order.deliveredAt) continue;
+    const minutes =
+      (new Date(order.deliveredAt).getTime() -
+        new Date(order.dispatchedAt).getTime()) /
+      60000;
+    if (!Number.isFinite(minutes) || minutes < 0) continue;
+    deliveries += 1;
+    totalMinutes += minutes;
+    const driver = order.driverName?.trim() || 'Unassigned';
+    const row = rows.get(driver) ?? { deliveries: 0, totalMinutes: 0 };
+    row.deliveries += 1;
+    row.totalMinutes += minutes;
+    rows.set(driver, row);
+  }
+  return {
+    deliveries,
+    avgOutMinutes: deliveries === 0 ? 0 : totalMinutes / deliveries,
+    perDriver: [...rows.entries()]
+      .map(([driver, row]) => ({
+        driver,
+        deliveries: row.deliveries,
+        avgOutMinutes: row.totalMinutes / row.deliveries,
+      }))
+      .sort((a, b) => b.deliveries - a.deliveries),
+  };
+}
+
+export interface StaffHoursRow {
+  staffId: string;
+  entries: number;
+  totalMinutes: number;
+  openEntry: boolean;
+}
+
+export function staffHours(
+  entries: TimeClockEntry[],
+  since?: string
+): StaffHoursRow[] {
+  const rows = new Map<string, StaffHoursRow>();
+  for (const entry of entries) {
+    if (since && entry.clockInAt < since) continue;
+    const row = rows.get(entry.staffId) ?? {
+      staffId: entry.staffId,
+      entries: 0,
+      totalMinutes: 0,
+      openEntry: false,
+    };
+    row.entries += 1;
+    if (entry.clockOutAt) {
+      const minutes =
+        (new Date(entry.clockOutAt).getTime() -
+          new Date(entry.clockInAt).getTime()) /
+        60000;
+      if (Number.isFinite(minutes) && minutes > 0) {
+        row.totalMinutes += minutes;
+      }
+    } else {
+      row.openEntry = true;
+    }
+    rows.set(entry.staffId, row);
+  }
+  return [...rows.values()].sort((a, b) => b.totalMinutes - a.totalMinutes);
 }
