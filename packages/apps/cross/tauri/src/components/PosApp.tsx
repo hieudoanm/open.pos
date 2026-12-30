@@ -67,6 +67,7 @@ import {
   buildMenuSyncPayload,
   staffMealReport,
   revenueByArea,
+  wasteCostTrend,
   seatingSeverity,
   ingredientCostTrends,
   shiftVarianceTrend,
@@ -5229,6 +5230,41 @@ const activeTicketCount = data.orders.reduce(
                   <p className="text-base-content/50 text-xs">spend</p>
                 </div>
               </div>
+              <form
+                className="mt-2 flex gap-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  run(
+                    () =>
+                      pos.adjustLoyaltyPoints(
+                        customer.id,
+                        Number(form.get('delta')),
+                        String(form.get('reason') ?? '')
+                      ),
+                    'Points adjusted.'
+                  );
+                  event.currentTarget.reset();
+                }}>
+                <input
+                  className="input input-bordered input-xs w-20 text-right font-mono"
+                  type="number"
+                  name="delta"
+                  placeholder="±pts"
+                  aria-label={`Point adjustment for ${customer.name}`}
+                  required
+                />
+                <input
+                  className="input input-bordered input-xs flex-1"
+                  name="reason"
+                  placeholder="Reason"
+                  aria-label={`Adjustment reason for ${customer.name}`}
+                  required
+                />
+                <button className="btn btn-ghost btn-xs" type="submit">
+                  Adjust
+                </button>
+              </form>
               <div className="mt-4 text-sm">
                 <p className="text-base-content/50">Favorites</p>
                 <p>
@@ -7227,6 +7263,52 @@ const activeTicketCount = data.orders.reduce(
                     <p className="font-mono text-lg font-black">
                       {accuracy.withinQuotePercent}%
                     </p>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
+          <Card>
+            <h2 className="text-lg font-black">Waste cost trend</h2>
+            {(() => {
+              const trend = wasteCostTrend(
+                data.stockMovements,
+                data.ingredients,
+                14,
+                new Date()
+              );
+              const total = trend.reduce((sum, day) => sum + day.cost, 0);
+              if (total === 0) {
+                return (
+                  <p className="text-base-content/50 mt-4 text-sm">
+                    No waste recorded in the last 14 days.
+                  </p>
+                );
+              }
+              const peak = Math.max(...trend.map((day) => day.cost));
+              return (
+                <div className="mt-3">
+                  <p className="text-sm">
+                    <span className="font-mono font-black">
+                      {formatVnd(total)}
+                    </span>{' '}
+                    wasted over 14 days
+                  </p>
+                  <div className="mt-2 flex h-16 items-end gap-0.5">
+                    {trend.map((day) => (
+                      <div
+                        key={day.date}
+                        className="bg-error/70 flex-1 rounded-t"
+                        style={{
+                          height: `${Math.max(2, Math.round((day.cost / peak) * 100))}%`,
+                        }}
+                        title={`${day.date}: ${formatVnd(day.cost)} across ${day.count} events`}
+                      />
+                    ))}
+                  </div>
+                  <div className="text-base-content/40 mt-1 flex justify-between text-xs">
+                    <span>{trend[0].date.slice(5)}</span>
+                    <span>{trend[trend.length - 1].date.slice(5)}</span>
                   </div>
                 </div>
               );
@@ -9273,18 +9355,20 @@ const activeTicketCount = data.orders.reduce(
                         className="mt-4 space-y-3"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          run(
-                            () =>
-                              pos.refundOrder({
-                                orderId: order.id,
-                                lines: requested,
-                                method: refundMethod,
-                                note: refundNote,
-                                reason: refundReason,
-                              }),
-                            `Refunded ${formatVnd(amount)}.`
-                          );
-                          setRefundTargetId(null);
+                          requireManager(() => {
+                            run(
+                              () =>
+                                pos.refundOrder({
+                                  orderId: order.id,
+                                  lines: requested,
+                                  method: refundMethod,
+                                  note: refundNote,
+                                  reason: refundReason,
+                                }),
+                              `Refunded ${formatVnd(amount)}.`
+                            );
+                            setRefundTargetId(null);
+                          });
                         }}>
                         {refundableLines.map((line) => {
                           const max = refundableQuantity(line, order);

@@ -3081,3 +3081,42 @@ export function revenueByArea(
     .map(([area, bucket]) => ({ area, ...bucket }))
     .sort((a, b) => b.revenue - a.revenue);
 }
+
+/** Daily waste cost over the trailing days — the loss trend line. */
+export function wasteCostTrend(
+  movements: {
+    type: string;
+    quantity: number;
+    unitCost?: number;
+    createdAt: string;
+    ingredientId: string;
+  }[],
+  ingredients: { id: string; unitCost?: number; costPerUnit?: number }[],
+  days: number,
+  now: Date
+): { date: string; cost: number; count: number }[] {
+  const buckets: { date: string; cost: number; count: number }[] = [];
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setTime(start.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
+  for (let day = 0; day < days; day += 1) {
+    const date = new Date(start.getTime() + day * 24 * 60 * 60 * 1000);
+    buckets.push({
+      date: date.toISOString().slice(0, 10),
+      cost: 0,
+      count: 0,
+    });
+  }
+  const bucketIndex = new Map(buckets.map((bucket, index) => [bucket.date, index]));
+  for (const movement of movements) {
+    if (movement.type !== 'waste') continue;
+    const key = movement.createdAt.slice(0, 10);
+    const index = bucketIndex.get(key);
+    if (index === undefined) continue;
+    const ingredient = ingredients.find((item) => item.id === movement.ingredientId);
+    const unitCost = movement.unitCost ?? ingredient?.unitCost ?? ingredient?.costPerUnit ?? 0;
+    buckets[index].cost += Math.round(movement.quantity * unitCost);
+    buckets[index].count += 1;
+  }
+  return buckets;
+}

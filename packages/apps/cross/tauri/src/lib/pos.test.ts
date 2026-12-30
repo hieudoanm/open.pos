@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   coverAnalytics,
+  wasteCostTrend,
   staffMealReport,
   revenueByArea,
   buildMenuSyncPayload,
@@ -3159,5 +3160,60 @@ describe('revenueByArea', () => {
     expect(patio.orders).toBe(2);
     expect(patio.revenue).toBeCloseTo(calculateOrderTotals(completed).total * 2);
     expect(rows[0].area).toBe('Patio');
+  });
+});
+
+describe('wasteCostTrend', () => {
+  it('buckets waste cost per day over the window', () => {
+    const today = new Date();
+    const todayKey = today.toISOString().slice(0, 10);
+    const movements = [
+      {
+        type: 'waste',
+        quantity: 2,
+        unitCost: 5000,
+        createdAt: `${todayKey}T10:00:00`,
+        ingredientId: 'ing-x',
+      },
+      {
+        type: 'waste',
+        quantity: 1,
+        unitCost: 3000,
+        createdAt: `${todayKey}T11:00:00`,
+        ingredientId: 'ing-x',
+      },
+      {
+        type: 'usage',
+        quantity: 9,
+        unitCost: 5000,
+        createdAt: `${todayKey}T12:00:00`,
+        ingredientId: 'ing-x',
+      },
+    ];
+    const trend = wasteCostTrend(movements, [], 7, today);
+    expect(trend).toHaveLength(7);
+    const todayBucket = trend.find((day) => day.date === todayKey)!;
+    expect(todayBucket.cost).toBe(13000);
+    expect(todayBucket.count).toBe(2);
+    expect(trend.reduce((sum, day) => sum + day.cost, 0)).toBe(13000);
+  });
+
+  it('falls back to ingredient cost when movements lack unit cost', () => {
+    const today = new Date();
+    const todayKey = today.toISOString().slice(0, 10);
+    const trend = wasteCostTrend(
+      [
+        {
+          type: 'waste',
+          quantity: 4,
+          createdAt: `${todayKey}T09:00:00`,
+          ingredientId: 'ing-y',
+        },
+      ],
+      [{ id: 'ing-y', unitCost: 2000 }],
+      3,
+      today
+    );
+    expect(trend.find((day) => day.date === todayKey)!.cost).toBe(8000);
   });
 });

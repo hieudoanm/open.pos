@@ -3657,3 +3657,41 @@ describe('punch correction', () => {
     ).toThrow(/18 hours/);
   });
 });
+
+describe('loyalty point adjustments', () => {
+  it('applies positive and negative adjustments with reasons', () => {
+    const { result } = renderHook(() => usePos());
+    const before = result.current.data.customers.find(
+      (customer) => customer.id === 'customer-mai'
+    )!.points;
+    act(() => {
+      result.current.adjustLoyaltyPoints('customer-mai', 50, 'Service recovery');
+    });
+    act(() => {
+      result.current.adjustLoyaltyPoints('customer-mai', -20, 'Correction');
+    });
+    const after = result.current.data.customers.find(
+      (customer) => customer.id === 'customer-mai'
+    )!.points;
+    expect(after).toBe(before + 30);
+  });
+
+  it('requires a reason, non-zero delta and never goes negative', () => {
+    const { result } = renderHook(() => usePos());
+    expect(() =>
+      act(() => {
+        result.current.adjustLoyaltyPoints('customer-mai', 10, '');
+      })
+    ).toThrow(/reason is required/);
+    expect(() =>
+      act(() => {
+        result.current.adjustLoyaltyPoints('customer-mai', 0, 'No-op');
+      })
+    ).toThrow(/non-zero/);
+    expect(() =>
+      act(() => {
+        result.current.adjustLoyaltyPoints('customer-mai', -999999, 'Drain');
+      })
+    ).toThrow(/below zero/);
+  });
+});

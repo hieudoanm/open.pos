@@ -114,6 +114,11 @@ export interface PosState {
   addPayment: (orderId: string, method: PaymentMethod, amount: number) => void;
   addTip: (orderId: string, amount: number, method: PaymentMethod) => void;
   toggleStaffMeal: (orderId: string) => void;
+  adjustLoyaltyPoints: (
+    customerId: string,
+    delta: number,
+    reason: string
+  ) => void;
   correctTimePunch: (
     entryId: string,
     clockInAt: string,
@@ -878,6 +883,35 @@ export function usePos(): PosState {
       }));
     },
     [data]
+  );
+
+  const adjustLoyaltyPoints = useCallback(
+    (customerId: string, delta: number, reason: string) => {
+      const customer = data.customers.find(
+        (candidate) => candidate.id === customerId
+      );
+      if (!customer) throw new Error('Customer not found.');
+      if (!Number.isInteger(delta) || delta === 0) {
+        throw new Error('Adjustments must be non-zero whole points.');
+      }
+      if (!reason.trim()) {
+        throw new Error('A reason is required for point adjustments.');
+      }
+      if (customer.points + delta < 0) {
+        throw new Error(
+          `Adjustment would take ${customer.name} below zero points.`
+        );
+      }
+      setData((current) => ({
+        ...current,
+        customers: current.customers.map((candidate) =>
+          candidate.id === customerId
+            ? { ...candidate, points: candidate.points + delta }
+            : candidate
+        ),
+      }));
+    },
+    [data.customers]
   );
 
   const correctTimePunch = useCallback(
@@ -3700,6 +3734,7 @@ export function usePos(): PosState {
     addPayment,
     addTip,
     toggleStaffMeal,
+    adjustLoyaltyPoints,
     correctTimePunch,
     updateCustomer,
     cloneMenuItem,
