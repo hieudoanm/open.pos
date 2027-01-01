@@ -10,7 +10,9 @@
   "minimumReleaseAge": "7 days",
   "packageRules": [
     {
-      "matchManagers": ["npm"],
+      "matchManagers": [
+        "npm"
+      ],
       "rangeStrategy": "pin"
     }
   ]
