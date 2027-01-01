@@ -1,4 +1,4 @@
-# @open-pos/tauri
+# @open.pos/tauri
 
 Local-first restaurant point-of-sale workspace implemented as a Next.js static
 export inside a Tauri v2 desktop shell.

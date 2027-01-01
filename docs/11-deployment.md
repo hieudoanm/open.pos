@@ -2,8 +2,8 @@
 
 ## Local development
 
-- landing: `pnpm --filter @open-pos/landing dev` on `:3000`
-- POS frontend: `pnpm --filter @open-pos/tauri dev` on `:3300`
+- landing: `pnpm --filter @open.pos/landing dev` on `:3000`
+- POS frontend: `pnpm --filter @open.pos/tauri dev` on `:3300`
 - desktop shell: `pnpm dev:desktop`
 
 ## Static web

@@ -51,19 +51,19 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check formatting
-        run: pnpm --filter @open-pos/landing run format:check
+        run: pnpm --filter @open.pos/landing run format:check
 
       - name: Lint landing
-        run: pnpm --filter @open-pos/landing run lint
+        run: pnpm --filter @open.pos/landing run lint
 
       - name: Typecheck landing
-        run: pnpm --filter @open-pos/landing run typecheck
+        run: pnpm --filter @open.pos/landing run typecheck
 
       - name: Test landing
-        run: pnpm --filter @open-pos/landing run test
+        run: pnpm --filter @open.pos/landing run test
 
       - name: Build landing (Next.js static export)
-        run: pnpm --filter @open-pos/landing run build
+        run: pnpm --filter @open.pos/landing run build
 
       - name: Delete stale Pages artifacts
         uses: actions/github-script@v9.0.0

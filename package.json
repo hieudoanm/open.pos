@@ -1,5 +1,5 @@
 {
-  "name": "@open-pos/workspace",
+  "name": "@open.pos/workspace",
   "version": "0.0.1",
   "private": true,
   "description": "Open POS monorepo",
@@ -21,8 +21,8 @@
     "typecheck": "turbo run typecheck",
     "format": "turbo run format",
     "prepare": "husky || true",
-    "dev:desktop": "pnpm --filter @open-pos/tauri dev:desktop",
-    "build:desktop": "pnpm --filter @open-pos/tauri build:desktop"
+    "dev:desktop": "pnpm --filter @open.pos/tauri dev:desktop",
+    "build:desktop": "pnpm --filter @open.pos/tauri build:desktop"
   },
   "devDependencies": {
     "@commitlint/cli": "21.3.0",

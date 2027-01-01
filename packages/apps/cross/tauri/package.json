@@ -1,5 +1,5 @@
 {
-  "name": "@open-pos/tauri",
+  "name": "@open.pos/tauri",
   "version": "0.0.1",
   "private": true,
   "description": "Open POS — a local-first restaurant point-of-sale operations workspace",
